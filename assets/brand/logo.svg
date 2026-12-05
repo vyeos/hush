@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Hush: a waveform of eight bars, a voice at rest and rising. Flat shapes in
+       the accent on the shared charcoal tile, like Still, Reel and Leaf. -->
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#1b1e24"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="55.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+  <g fill="#a48cf0">
+  <rect x="44" y="104" width="14" height="48"/>
+  <rect x="66" y="80" width="14" height="96"/>
+  <rect x="88" y="60" width="14" height="136"/>
+  <rect x="110" y="40" width="14" height="176"/>
+  <rect x="132" y="72" width="14" height="112"/>
+  <rect x="154" y="52" width="14" height="152"/>
+  <rect x="176" y="84" width="14" height="88"/>
+  <rect x="198" y="100" width="14" height="56"/>
+  </g>
+</svg>

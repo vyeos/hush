@@ -1,0 +1,74 @@
+# nfpm config for Hush's Linux packages (hush-linux-x64.deb and .rpm).
+# The release workflow runs it from the repository root after building Hush:
+#
+#   VERSION=0.1.0 nfpm package -f installer/linux/nfpm.yaml -p deb -t hush-linux-x64.deb
+#
+# Installs to /usr: the app menu entry and icon, "Open With" for audio files,
+# and `hush` on PATH. Remove with the package manager (sudo apt remove hush).
+
+name: hush
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: "1"
+section: sound
+priority: optional
+maintainer: vyeos
+description: |
+  A minimal, fast voice recorder.
+  Hush records from the microphone you choose, with a level meter, the
+  device's own input level and an automatic level check. It removes silences
+  longer than you set, cuts and fades, cleans up rumble and background noise,
+  transcribes on your computer, and exports WAV, FLAC, MP3 or Opus.
+homepage: https://github.com/vyeos/hush
+license: MIT
+
+contents:
+  - src: target/release/hush
+    dst: /usr/bin/hush
+    file_info:
+      mode: 0755
+  - src: assets/linux/hush.desktop
+    dst: /usr/share/applications/hush.desktop
+    file_info:
+      mode: 0644
+  - src: assets/brand/logo.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/hush.svg
+    file_info:
+      mode: 0644
+  - src: assets/brand/icon-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/hush.png
+    file_info:
+      mode: 0644
+
+# GPUI's run-time libraries, plus ALSA and PulseAudio for recording and
+# playback. pactl (pulseaudio-utils) sets the device's input level; without
+# it Hush falls back to its own gain. Whisper, LAME and Opus are built in.
+overrides:
+  deb:
+    depends:
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libwayland-client0
+      - libxcb1
+      - libfontconfig1
+      - libfreetype6
+      - libvulkan1
+      - libasound2
+      - libpulse0
+    recommends:
+      - pulseaudio-utils
+  rpm:
+    depends:
+      - libxkbcommon
+      - libxkbcommon-x11
+      - libwayland-client
+      - libxcb
+      - fontconfig
+      - freetype
+      - vulkan-loader
+      - alsa-lib
+      - pulseaudio-libs
+    recommends:
+      - pulseaudio-utils

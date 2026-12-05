@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+  <g transform="matrix(0.136364 0 0 0.136364 -5.4545 -5.4545)">
+  <rect x="44" y="104" width="14" height="48"/>
+  <rect x="66" y="80" width="14" height="96"/>
+  <rect x="88" y="60" width="14" height="136"/>
+  <rect x="110" y="40" width="14" height="176"/>
+  <rect x="132" y="72" width="14" height="112"/>
+  <rect x="154" y="52" width="14" height="152"/>
+  <rect x="176" y="84" width="14" height="88"/>
+  <rect x="198" y="100" width="14" height="56"/>
+  </g>
+</svg>

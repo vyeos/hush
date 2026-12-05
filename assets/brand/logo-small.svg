@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- The Hush mark for 16-32 px: full-bleed tile, six wider bars. -->
+  <rect x="0" y="0" width="256" height="256" rx="60" fill="#1b1e24"/>
+  <g fill="#a48cf0">
+    <rect x="32" y="92" width="22" height="72"/>
+    <rect x="66" y="60" width="22" height="136"/>
+    <rect x="100" y="28" width="22" height="200"/>
+    <rect x="134" y="68" width="22" height="120"/>
+    <rect x="168" y="44" width="22" height="168"/>
+    <rect x="202" y="84" width="22" height="88"/>
+  </g>
+</svg>
