@@ -1,7 +1,7 @@
 //! An open recording: its WAV file mapped into memory and read as `f32`.
 //!
 //! Mapping, not reading: the samples stay in the file and the system pages
-//! in what playback, drawing or export touches, then lets it go again. An
+//! in what playback and drawing touch, then lets it go again. An
 //! hour of 48 kHz audio costs the app a few megabytes of overview, not the
 //! 690 MB the samples would take as `f32` (docs/ARCHITECTURE.md).
 
@@ -89,7 +89,7 @@ mod tests {
             let samples: Vec<f32> = (0..2000).map(|i| ((i as f32) * 0.01).sin() * 0.8).collect();
             let mut w = WavWriter::create(&path, 16_000, 2, kind, false).unwrap();
             w.write(&samples).unwrap();
-            w.finish(&[]).unwrap();
+            w.finish().unwrap();
             let source = Source::open(&path).unwrap();
             assert_eq!(source.frames(), 1000);
             let mut out = Vec::new();

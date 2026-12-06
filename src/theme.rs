@@ -79,12 +79,6 @@ pub fn scrim() -> Hsla {
     look().scrim
 }
 
-/// Stretches that silence removal would cut, over the waveform: a wash of
-/// the accent (the stage is too dark to darken further).
-pub fn removal_shade() -> Hsla {
-    look().accent.opacity(0.14)
-}
-
 /// The one shadow, for things that float (menus, dialogs): 24 px blur, 8 px down.
 pub fn float_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow {

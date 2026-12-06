@@ -1,4 +1,4 @@
-//! Playback on the default output, through the edits ([`Renderer`]).
+//! Playback of a recording on the default output.
 //!
 //! A worker thread renders ahead into a short ring (converted to the
 //! device's rate and channels); the output callback takes from it and
@@ -14,25 +14,23 @@ use anyhow::{Result, anyhow};
 use cpal::traits::{DeviceTrait, StreamTrait};
 
 use super::devices;
-use super::edit::Edits;
-use super::render::Renderer;
 use super::resample::Resampler;
 use super::source::Source;
 
-/// How far ahead playback renders: short, so a seek or an edit is heard at
-/// once, long enough to ride out a busy moment.
+/// How far ahead playback reads: short, so a seek is heard at once, long
+/// enough to ride out a busy moment.
 const AHEAD_SECONDS: f32 = 0.25;
 
 struct Feed {
     consumer: rtrb::Consumer<f32>,
-    /// The timeline frame the feed started at, and device frames played since.
+    /// The frame the feed started at, and device frames played since.
     base: u64,
     played: u64,
 }
 
 #[derive(Default)]
 pub struct Shared {
-    /// The timeline frame being heard.
+    /// The frame being heard.
     pub position: AtomicU64,
     pub playing: AtomicBool,
     /// Set when playback reached the end; the UI clears it.
@@ -42,7 +40,7 @@ pub struct Shared {
 }
 
 enum Command {
-    Play { source: Arc<Source>, edits: Edits, from: u64 },
+    Play { source: Arc<Source>, from: u64 },
     Pause,
     Close,
 }
@@ -65,13 +63,12 @@ impl Player {
         Self { shared, tx, thread }
     }
 
-    /// Plays from timeline frame `from` (also how to seek while playing, and
-    /// how an edit made while playing is heard).
-    pub fn play(&self, source: Arc<Source>, edits: Edits, from: u64) {
+    /// Plays from frame `from` (also how to seek while playing).
+    pub fn play(&self, source: Arc<Source>, from: u64) {
         self.shared.position.store(from, Ordering::Relaxed);
         self.shared.playing.store(true, Ordering::Relaxed);
         self.shared.ended.store(false, Ordering::Relaxed);
-        let _ = self.tx.send(Command::Play { source, edits, from });
+        let _ = self.tx.send(Command::Play { source, from });
     }
 
     pub fn pause(&self) {
@@ -157,7 +154,7 @@ fn open_output(shared: &Arc<Shared>) -> Result<Output> {
 
 fn worker(shared: Arc<Shared>, rx: flume::Receiver<Command>) {
     let mut output: Option<Output> = None;
-    let mut render: Option<(Renderer, Option<Resampler>, rtrb::Producer<f32>)> = None;
+    let mut render: Option<(Reader, Option<Resampler>, rtrb::Producer<f32>)> = None;
     let mut src_buf = Vec::new();
     let mut dev_buf = Vec::new();
     let mut pending: Vec<f32> = Vec::new();
@@ -168,7 +165,7 @@ fn worker(shared: Arc<Shared>, rx: flume::Receiver<Command>) {
         let wait = if render.is_some() { Duration::from_millis(5) } else { Duration::from_millis(200) };
         match rx.recv_timeout(wait) {
             Ok(Command::Close) | Err(flume::RecvTimeoutError::Disconnected) => break,
-            Ok(Command::Play { source, edits, from }) => {
+            Ok(Command::Play { source, from }) => {
                 if output.is_none() {
                     match open_output(&shared) {
                         Ok(o) => output = Some(o),
@@ -187,7 +184,7 @@ fn worker(shared: Arc<Shared>, rx: flume::Receiver<Command>) {
                     rtrb::RingBuffer::<f32>::new((out.rate as f32 * AHEAD_SECONDS) as usize * out.channels);
                 *shared.feed.lock().unwrap() = Some(Feed { consumer, base: from, played: 0 });
                 pending.clear();
-                render = Some((Renderer::new(source, edits, from), resampler, producer));
+                render = Some((Reader { pos: from.min(source.frames()), source }, resampler, producer));
                 let _ = out.stream.play();
             }
             Ok(Command::Pause) => {
@@ -201,12 +198,12 @@ fn worker(shared: Arc<Shared>, rx: flume::Receiver<Command>) {
             Err(flume::RecvTimeoutError::Timeout) => {}
         }
 
-        let (Some(out), Some((renderer, resampler, producer))) = (&output, &mut render) else { continue };
+        let (Some(out), Some((reader, resampler, producer))) = (&output, &mut render) else { continue };
         // Publish the position from what the callback has played.
         if let Ok(slot) = shared.feed.lock() {
             if let Some(feed) = slot.as_ref() {
                 let at = feed.base + (feed.played as f64 * ratio) as u64;
-                shared.position.store(at.min(renderer.len()), Ordering::Relaxed);
+                shared.position.store(at.min(reader.len()), Ordering::Relaxed);
             }
         }
         // Top up the ring.
@@ -214,7 +211,7 @@ fn worker(shared: Arc<Shared>, rx: flume::Receiver<Command>) {
         while producer.slots() > 0 {
             if pending.is_empty() {
                 src_buf.clear();
-                let n = renderer.read(2048, &mut src_buf);
+                let n = reader.read(2048, &mut src_buf);
                 dev_buf.clear();
                 if n == 0 {
                     if let Some(r) = resampler {
@@ -239,7 +236,7 @@ fn worker(shared: Arc<Shared>, rx: flume::Receiver<Command>) {
         }
         // At the end, once the ring has played out.
         if finished && pending.is_empty() && producer.slots() == producer.buffer().capacity() {
-            shared.position.store(renderer.len(), Ordering::Relaxed);
+            shared.position.store(reader.len(), Ordering::Relaxed);
             shared.playing.store(false, Ordering::Relaxed);
             shared.ended.store(true, Ordering::Relaxed);
             let _ = out.stream.pause();
@@ -249,6 +246,25 @@ fn worker(shared: Arc<Shared>, rx: flume::Receiver<Command>) {
             // Wait for the ring to empty without rendering more.
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+}
+
+/// Reads the recording onward from where playback is.
+struct Reader {
+    source: Arc<Source>,
+    pos: u64,
+}
+
+impl Reader {
+    fn len(&self) -> u64 {
+        self.source.frames()
+    }
+
+    /// Appends up to `max` interleaved frames to `out`; 0 at the end.
+    fn read(&mut self, max: usize, out: &mut Vec<f32>) -> usize {
+        let n = self.source.read(self.pos, max, out);
+        self.pos += n as u64;
+        n
     }
 }
 

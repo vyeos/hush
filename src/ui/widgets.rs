@@ -114,37 +114,6 @@ pub fn ghost_button(id: &'static str, label: &'static str, key: Option<&str>) ->
         })
 }
 
-/// A text button in the control bar: filled in the accent when `primary`.
-pub fn bar_button(id: &'static str, text: &'static str, primary: bool, enabled: bool) -> Stateful<Div> {
-    let filled = primary && enabled;
-    div()
-        .id(id)
-        .flex_none()
-        .h(px(28.))
-        .px(px(10.))
-        .flex()
-        .items_center()
-        .rounded(px(3.))
-        .font_weight(FontWeight::MEDIUM)
-        .when(filled, |d| {
-            d.bg(theme::accent())
-                .text_color(theme::on_accent())
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::accent_hover()))
-                .active(|s| s.opacity(0.9))
-        })
-        .when(!filled, |d| {
-            d.text_color(theme::text_muted())
-                .when(enabled, |d| {
-                    d.cursor_pointer()
-                        .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
-                        .active(|s| s.bg(theme::active()))
-                })
-                .when(!enabled, |d| d.opacity(0.35))
-        })
-        .child(text)
-}
-
 /// A compact toggle in a row of choices (match case in the find bar).
 pub fn chip(id: impl Into<ElementId>, text: impl Into<SharedString>, selected: bool) -> Stateful<Div> {
     div()
@@ -290,18 +259,6 @@ pub fn tip(label: impl Into<SharedString>, key: Option<&str>) -> impl Fn(&mut Wi
     }
 }
 
-/// A determinate progress line along the top edge of the content.
-pub fn progress_line(fraction: f32) -> impl IntoElement {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .h(px(2.))
-        .bg(theme::track())
-        .child(div().h_full().w(relative(fraction.clamp(0.0, 1.0))).bg(theme::accent()))
-}
-
 /// A setting's row in a panel: its label on the left, the control under it.
 pub fn field(name: &str) -> Div {
     div().flex().flex_col().gap(px(8.)).child(label(name).text_color(theme::text_faint()))
@@ -311,3 +268,7 @@ pub fn field(name: &str) -> Div {
 pub fn chips() -> Div {
     div().flex().flex_wrap().gap(px(2.)).p(px(2.)).rounded(px(3.)).border_1().border_color(theme::border())
 }
+
+/// The welcome screen's column: the text at its left and the app's mark at
+/// its right, centered in the window (DESIGN.md, States).
+pub const WELCOME_W: f32 = 880.0;

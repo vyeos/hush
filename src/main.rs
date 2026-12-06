@@ -1,10 +1,9 @@
 //! Hush: a minimal, fast voice recorder.
 //!
-//! - [`audio`]: recording, playback, edits, silence detection, clean-up,
-//!   export and transcription (no UI)
+//! - [`audio`]: recording, playback and the recordings folder (no UI)
 //! - [`viewer`]: what is open, recording or playing, and how it is shown
 //! - [`ui`]: drawing the window, one file per region, plus shared widgets
-//! - [`prefs`]: Hush's own settings (folder, naming, format…)
+//! - [`prefs`]: Hush's own settings (folder, naming, input format)
 //! - [`theme`]: colors and fonts, from the theme in use
 //! - [`family`]: what Hush shares with Still, Reel and Leaf: themes, updates, the Settings panel
 //! - [`platform`]: app id, macOS menu bar and Dock icon, "Open with" paths
@@ -85,10 +84,10 @@ fn main() {
                 let view = cx.new(|cx| Studio::new(initial, window, cx));
                 let focus = view.read(cx).focus_handle.clone();
                 window.focus(&focus);
-                // The close button and Alt F4 finish a take and ask about unsaved edits first.
+                // The close button and Alt F4 finish a take first.
                 let studio = view.downgrade();
-                window.on_window_should_close(cx, move |window, cx| {
-                    studio.update(cx, |studio, cx| studio.should_close(window, cx)).unwrap_or(true)
+                window.on_window_should_close(cx, move |_, cx| {
+                    studio.update(cx, |studio, cx| studio.should_close(cx)).unwrap_or(true)
                 });
                 view
             })
@@ -100,7 +99,7 @@ fn main() {
                 let Some(path) = urls.iter().find_map(|url| platform::file_url_to_path(url)) else {
                     continue;
                 };
-                let _ = window.update(cx, |studio, window, cx| studio.open_checked(path, window, cx));
+                let _ = window.update(cx, |studio, _, cx| studio.open_checked(path, cx));
             }
         })
         .detach();

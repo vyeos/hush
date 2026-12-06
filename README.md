@@ -2,67 +2,48 @@
 
 # Hush
 
-A minimal, fast voice recorder for the desktop, written in Rust with
-[GPUI](https://gpui.rs). Record from the microphone you choose, take the
-silences out, and keep what was said. Runs on Windows, macOS and Linux.
+A plain, fast voice recorder for the desktop, written in Rust with
+[GPUI](https://gpui.rs). Pick a microphone, check its level, press `R`. Hush
+writes a WAV file and keeps it safe; edit it afterwards in the app you already
+use (a video editor, Audacity). Runs on Windows, macOS and Linux.
 
 ## Features
 
 | Feature | Details |
 | --- | --- |
-| Record | `R` starts and stops a take, `Space` pauses it, `M` drops a marker. The take is drawn as it comes in, with its length and the disk time left. Takes are written to disk as they record, so a crash or power cut loses only the last moments; Hush repairs the file the next time it starts |
-| Input | Choose the microphone, sample rate (16–96 kHz), mono or stereo, and 16-bit, 24-bit or 32-bit float. A stop timer ends a take after 15, 30, 60 or 120 minutes |
+| Record | `R` starts and stops a take, `Space` pauses it. The take is drawn as it comes in, with its length and the disk time left. Takes are written to disk as they record, so a crash or power cut loses only the last moments; Hush repairs the file the next time it starts |
+| Input | Choose the microphone, sample rate (16–96 kHz), mono or stereo, and 16-bit, 24-bit or 32-bit float. Changing the bit depth doesn't restart the input, and monitoring stays on when the rate, channels or microphone change |
 | Test the input | The Input panel (`Ctrl I`) shows a live meter (peak, average and a held peak, in dBFS) and a clip light, with monitoring through headphones |
-| Input level | The slider moves the device's own level, the one in the system's sound settings, so a loud voice is turned down before it clips. Devices without one get Hush's software gain, and the panel says so. **Auto-set** listens for five seconds of speech and sets the level for you |
-| Remove silences | `S` shades every silence quieter than −50 to −35 dB and longer than 0.5 to 3 s, and shows how much it would cut. Keep 0.1 to 0.5 s each side so speech doesn't run together. `Enter` removes them |
-| Edit | Drag to select; `Del` cuts, `K` keeps only the selection, `I` / `O` fade in and out. Cuts are joined with a short crossfade so they never click. Undo and redo everything |
-| Clean up | Cut low rumble (80 Hz high-pass), reduce background noise (RNNoise), and even out loudness for podcasts (−16 LUFS) or streaming (−14 LUFS) |
-| Markers | Saved as standard WAV cue points, so other audio apps see them. Click one to jump to it, right-click to remove it |
-| Transcript | Speech to text on your computer with whisper.cpp; nothing leaves it. The model (English fast, English accurate, or any language) downloads once, when you first ask. Click a word to play from it; the word playing is highlighted; words you've cut are struck through. `Ctrl F` searches it |
-| Recordings | A list of everything in your recordings folder (`Ctrl L`), newest first, searchable by name and by what was said. Rename, show in the folder, or move to the trash. New takes are named by date ("2026-12-05 14.32" or "Dec 5 14.32") or numbered |
-| Open | WAV, MP3, FLAC, Ogg Vorbis, M4A and AAC: drop one on the window, `Ctrl O`, `hush memo.wav`, or Open with |
-| Save and export | Edits never touch the file until you save: **Save** (`Ctrl S`) writes them over it, **Save a copy** (`Ctrl Shift S`) beside it. **Export** (`Ctrl E`) writes WAV (16 or 24-bit), FLAC, MP3 or Opus, at any rate, mono or stereo |
+| Input level | The slider moves the device's own level, the one in the system's sound settings, so a loud voice is turned down before it clips. Devices without one get Hush's software gain, and the panel says so |
+| Play | Click or drag on the waveform to move the playhead, `Space` to play. Zoom in close enough to see the wave itself |
+| Recordings | A list of everything in your recordings folder (`Ctrl B`), newest first, searchable by name. Rename, show in the folder, or move to the trash. New takes are named by date ("2026-12-05 14.32" or "Dec 5 14.32") or numbered |
 | Themes | Charcoal, Midnight, Graphite or the light Paper, in any accent, for every app or just this one (`Ctrl ,`). A saved theme shows up in Still, Reel, Leaf and Hush |
 | Updates | Looks for a new release when it starts and every six hours, downloads it in the background, and installs it when you click **Update** in the title bar. Can be turned off in Settings |
 
 ## Shortcuts
 
-On macOS, Ctrl is ⌘. Full screen, zoom and the shortcuts panel use the same
+On macOS, Ctrl is ⌘. Zoom, the sidebar and the shortcuts panel use the same
 keys as Still, Reel and Leaf.
 
 | Key | Action |
 | --- | --- |
 | `R` | Record / stop |
 | `Space` | Play / pause, or pause / resume a take |
-| `M` | Add a marker |
 | `Ctrl I` | Input: device, level, meter, format |
 | `←` `→` / `Shift ←` `Shift →` | Back / forward 5 s / 1 s |
 | `Home` / `End` | Start / end |
-| `Ctrl A` | Select all |
-| `Del` | Cut the selection |
-| `K` | Keep only the selection |
-| `I` / `O` | Fade in / out (the selection, or from the playhead) |
-| `S`, then `Enter` | Remove silences |
-| `Ctrl Z` / `Ctrl Shift Z` | Undo / redo |
-| `Ctrl O` | Open a recording |
-| `Ctrl S` / `Ctrl Shift S` | Save the edits / save a copy |
-| `Ctrl E` | Export |
-| `Ctrl L` / `Ctrl T` | Recordings list / transcript |
-| `Ctrl F` | Search the transcript |
+| `Ctrl B` | Recordings list |
 | `Ctrl =` `Ctrl -` / `Ctrl` wheel | Zoom in / out |
 | `Ctrl 0` | Fit the whole recording |
-| `F` / `F11` | Full screen (`Esc` leaves it) |
+| `F` / `F11` | Maximize the window / put it back |
 | `?` | All shortcuts |
 
 ## Light and quick
 
 Hush never holds a recording in memory. The file is mapped and the system
-pages in only what playing, drawing or exporting touches; what Hush keeps is
-an overview of about 7 MB per hour of audio. Edits are a short list of what
-to keep, so cutting an hour-long recording is instant and undo is free.
-Exports and transcription stream in blocks. The input is opened only while
-you record, test it or set its level, and the screen redraws only while
-something moves.
+pages in only what playing or drawing touches; what Hush keeps is an
+overview of about 5 MB per hour of audio. The input is opened only while you
+record or test it, and the screen redraws only while something moves.
 
 ## Install
 
@@ -94,12 +75,10 @@ microphone.
 ## Build
 
 ```sh
-cargo run --release -- path/to/memo.wav
+cargo run --release
 ```
 
-Hush builds whisper.cpp, LAME and Opus from source, so it needs CMake and
-libclang as well as Rust; [BUILDING.md](BUILDING.md) has the steps for each
-system.
+[BUILDING.md](BUILDING.md) has what each system needs.
 
 ## Later
 
@@ -131,7 +110,4 @@ Hush shares its design with [Still](https://github.com/vyeos/still),
 Hush is MIT licensed, and its icons are its own. It bundles
 [Barlow Semi Condensed](https://github.com/jpt/barlow) and
 [Azeret Mono](https://github.com/displaay/azeret), both under the SIL Open Font
-License (see `assets/fonts`). It builds in [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
-(MIT), [LAME](https://lame.sourceforge.io) (LGPL) and
-[Opus](https://opus-codec.org) (BSD); speech models are downloaded from the
-whisper.cpp project on request.
+License (see `assets/fonts`).

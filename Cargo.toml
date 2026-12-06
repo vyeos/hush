@@ -1,6 +1,6 @@
 [package]
 name = "hush"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Hush: a minimal, fast voice recorder"
 license = "MIT"
@@ -20,18 +20,6 @@ sha2 = "0.10"
 cpal = "0.18"
 rtrb = "0.4"
 memmap2 = "0.9"
-# Opening files that aren't WAV, decoded once into a cached WAV.
-symphonia = { version = "0.6", default-features = false, features = ["mp3", "flac", "vorbis", "aac", "isomp4", "ogg", "wav", "pcm"] }
-# Loudness (EBU R128) and noise reduction (RNNoise, in Rust).
-ebur128 = "0.1"
-nnnoiseless = { version = "0.5", default-features = false }
-# Export: FLAC (pure Rust), MP3 (LAME, built from source), Opus in Ogg.
-flacenc = "0.5"
-mp3lame-encoder = "0.3"
-opus = "0.4"
-ogg = "0.9"
-# Local transcription (whisper.cpp, built with CMake).
-whisper-rs = "0.16"
 # Delete goes to the Recycle Bin / Trash, never straight off the disk.
 trash = "5"
 # Free space on the recordings drive, for the time-left counter.
@@ -44,7 +32,9 @@ cpal = { version = "0.18", features = ["pulseaudio"] }
 
 [target.'cfg(windows)'.dependencies]
 # The input level: IAudioEndpointVolume (src/audio/gain).
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Foundation"] }
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+# The window handle, to restore a maximized window (src/platform.rs).
+raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -67,7 +57,7 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
-# Decoders are painfully slow unoptimized: build dependencies at -O2 even in debug.
+# Dependencies at -O2 even in debug, so playback and the meter run smoothly.
 [profile.dev.package."*"]
 opt-level = 2
 

@@ -1,37 +1,23 @@
-//! The engine: recording, reading, editing, rendering and writing audio. It
+//! The engine: recording, reading and playing audio. It
 //! knows nothing about the UI, takes paths and parameters, and returns plain
 //! data, so all of it can run off the UI thread and be tested without a window.
 //!
-//! - [`wav`]: reading and writing WAV, crash-safe while recording, markers as cue points
+//! - [`wav`]: reading and writing WAV, crash-safe while recording
 //! - [`source`]: a WAV file mapped into memory, read as `f32` frames
-//! - [`decode`]: other formats, decoded once into a cached WAV
-//! - [`analysis`]: the waveform overview and the loudness envelope, in one pass
-//! - [`edit`]: the edit list (what is kept, fades, effects) and timeline math
-//! - [`silence`]: finding the silences to remove
-//! - [`render`]: the source through the edits and effects, as played and exported
-//! - [`dsp`]: high-pass filter, noise reduction, loudness
-//! - [`resample`]: sample-rate conversion
+//! - [`analysis`]: the waveform overview, in one pass
+//! - [`resample`]: sample-rate conversion, for playback on a device at another rate
 //! - [`devices`], [`recorder`], [`gain`]: inputs, recording, the input level
 //! - [`player`]: playback
-//! - [`export`]: WAV, FLAC, MP3 and Opus
-//! - [`transcribe`]: local speech to text with whisper.cpp
 //! - [`library`]: the recordings folder
 
 pub mod analysis;
-pub mod decode;
 pub mod devices;
-pub mod dsp;
-pub mod edit;
-pub mod export;
 pub mod gain;
 pub mod library;
 pub mod player;
 pub mod recorder;
-pub mod render;
 pub mod resample;
-pub mod silence;
 pub mod source;
-pub mod transcribe;
 pub mod wav;
 
 /// Decibels relative to full scale for a linear amplitude.

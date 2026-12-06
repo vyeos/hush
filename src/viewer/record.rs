@@ -28,9 +28,6 @@ const FALL_DB_PER_SECOND: f32 = 26.0;
 pub const FLOOR_DB: f32 = -60.0;
 /// How often the free space is looked at while recording or testing.
 const FREE_EVERY: Duration = Duration::from_secs(5);
-/// Auto-level listens this long, and aims the loudest peak here.
-pub const AUTO_LEVEL_FOR: Duration = Duration::from_secs(5);
-pub const AUTO_TARGET_DB: f32 = -12.0;
 /// The software level's range, for inputs without one of their own.
 pub const SOFT_GAIN_RANGE: (f32, f32) = (-24.0, 24.0);
 
@@ -87,15 +84,6 @@ pub struct TakeState {
     pub paused: bool,
     pub frames: u64,
     pub rate: u32,
-    pub markers: usize,
-    /// Stop on its own after this many frames.
-    pub stop_at: Option<u64>,
-}
-
-/// Auto-level is listening.
-pub struct AutoLevel {
-    pub started: Instant,
-    pub peak: f32,
 }
 
 impl Studio {
@@ -155,6 +143,11 @@ impl Studio {
                 }
                 match result {
                     Ok((input, level)) => {
+                        // Monitoring stays on across a restart for new settings.
+                        if std::mem::take(&mut studio.monitor_after_open) {
+                            input.shared.monitor_on.store(true, Ordering::Relaxed);
+                            input.send(Command::Monitor(true));
+                        }
                         studio.meter = super::Meter::default();
                         studio.level = level;
                         studio.input = InputState::Open(input);
@@ -166,6 +159,7 @@ impl Studio {
                     }
                     Err(err) => {
                         studio.input = InputState::Failed(err.to_string());
+                        studio.monitor_after_open = false;
                         if then_record {
                             studio.show_osd(format!("Can't record: {err}"), cx);
                         }
@@ -182,7 +176,7 @@ impl Studio {
     /// Closes the input once nothing needs it. Closing joins its thread, so
     /// it happens in the background.
     pub(crate) fn release_input(&mut self, cx: &mut Context<Self>) {
-        if self.recording.is_some() || self.input_open || self.auto_level.is_some() {
+        if self.recording.is_some() || self.input_open {
             return;
         }
         self.drop_input(cx);
@@ -190,6 +184,7 @@ impl Studio {
 
     fn drop_input(&mut self, cx: &mut Context<Self>) {
         self.input_gen += 1;
+        self.monitor_after_open = false;
         let old = std::mem::replace(&mut self.input, InputState::Closed);
         if let InputState::Open(input) = old {
             cx.background_executor().spawn(async move { drop(input) }).detach();
@@ -198,15 +193,17 @@ impl Studio {
         cx.notify();
     }
 
-    /// The device or format changed: open the input again with them, if it
-    /// was open (never in the middle of a take).
+    /// The device, rate or channels changed: open the input again with them,
+    /// if it was open (never in the middle of a take), monitoring if it was.
     pub(crate) fn reopen_input(&mut self, cx: &mut Context<Self>) {
         if self.recording.is_some() {
             return;
         }
         let was_open = !matches!(self.input, InputState::Closed);
+        let monitoring = self.monitoring();
         self.drop_input(cx);
-        if was_open && (self.input_open || self.auto_level.is_some()) {
+        if was_open && self.input_open {
+            self.monitor_after_open = monitoring;
             self.ensure_input(false, cx);
         }
     }
@@ -240,12 +237,6 @@ impl Studio {
             if shared.clipped.swap(false, Ordering::Relaxed) {
                 self.meter.clipped = true;
             }
-            if let Some(auto) = self.auto_level.as_mut() {
-                auto.peak = auto.peak.max(peaks[0]).max(peaks[1]);
-                if auto.started.elapsed() >= AUTO_LEVEL_FOR {
-                    self.finish_auto_level(cx);
-                }
-            }
             let error = shared.error.lock().unwrap().take();
             if let Some(take) = self.recording.as_mut() {
                 take.frames = shared.recorded.load(Ordering::Relaxed);
@@ -253,10 +244,6 @@ impl Studio {
                 self.live.extend(drained);
                 let over = self.live.len().saturating_sub(LIVE_KEEP);
                 self.live.drain(..over);
-                if take.stop_at.is_some_and(|at| take.frames >= at) {
-                    self.show_osd("Stopped at the time set", cx);
-                    self.stop_take(cx);
-                }
             }
             if self.free_checked.is_none_or(|t| t.elapsed() > FREE_EVERY) {
                 self.check_free_space(cx);
@@ -271,10 +258,6 @@ impl Studio {
             }
         }
         if self.tick_playback(cx) {
-            live = true;
-        }
-        // Progress bars.
-        if self.export.is_some() || self.transcribing.is_some() {
             live = true;
         }
         cx.notify();
@@ -304,7 +287,7 @@ impl Studio {
     // Takes
 
     /// R: starts a take, or stops the one recording.
-    pub(crate) fn toggle_record(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_record(&mut self, cx: &mut Context<Self>) {
         if self.recording.is_some() {
             self.stop_take(cx);
             return;
@@ -312,12 +295,11 @@ impl Studio {
         if matches!(self.input, InputState::Opening) {
             return;
         }
-        self.leave_then(window, cx, |studio, _, cx| studio.start_take(cx));
+        self.start_take(cx);
     }
 
     fn start_take(&mut self, cx: &mut Context<Self>) {
         self.stop_playback(cx);
-        self.silence = None;
         self.menu = None;
         self.ensure_input(true, cx);
     }
@@ -337,8 +319,7 @@ impl Studio {
         let Some(input) = self.open_input() else { return };
         let rate = input.rate;
         let (tx, rx) = flume::bounded(1);
-        input.send(Command::Start(path.clone(), tx));
-        let stop_at = (prefs.stop_after_min > 0).then(|| prefs.stop_after_min as u64 * 60 * rate as u64);
+        input.send(Command::Start(path.clone(), prefs.kind, tx));
         cx.spawn(async move |this, cx| {
             let result = rx.recv_async().await.unwrap_or_else(|_| Err(anyhow::anyhow!("The input closed")));
             this.update(cx, |studio, cx| {
@@ -346,10 +327,9 @@ impl Studio {
                     Ok(()) => {
                         studio.live.clear();
                         studio.recording =
-                            Some(TakeState { path: path.clone(), paused: false, frames: 0, rate, markers: 0, stop_at });
+                            Some(TakeState { path: path.clone(), paused: false, frames: 0, rate });
                         studio.doc = None;
                         studio.status = Status::Idle;
-                        studio.selection = None;
                         studio.title = super::file_stem(&path).into();
                         studio.ensure_tick(cx);
                     }
@@ -367,7 +347,9 @@ impl Studio {
 
     /// Stops the take, then opens it.
     pub(crate) fn stop_take(&mut self, cx: &mut Context<Self>) {
-        let Some(take) = self.recording.take() else { return };
+        if self.recording.take().is_none() {
+            return;
+        }
         let Some(input) = self.open_input() else {
             self.show_osd("The input closed before the take was finished", cx);
             return;
@@ -382,12 +364,6 @@ impl Studio {
                 match result {
                     Ok(done) => {
                         studio.release_input(cx);
-                        let markers = match done.markers.len() {
-                            0 => String::new(),
-                            1 => " and a marker".into(),
-                            n => format!(" and {n} markers"),
-                        };
-                        studio.show_osd(format!("Recorded {}{markers}", audio::format_time(done.frames, take.rate)), cx);
                         studio.open(done.path, cx);
                         studio.refresh_library(cx);
                     }
@@ -414,36 +390,32 @@ impl Studio {
         if let Some(input) = self.open_input() {
             input.send(Command::Pause(paused));
         }
-        self.show_osd(if paused { "Paused" } else { "Recording" }, cx);
         cx.notify();
-    }
-
-    /// M while recording.
-    pub(crate) fn mark_take(&mut self, cx: &mut Context<Self>) {
-        let Some(take) = self.recording.as_mut() else { return };
-        take.markers += 1;
-        let n = take.markers;
-        if let Some(input) = self.open_input() {
-            input.send(Command::Marker);
-        }
-        self.show_osd(format!("Marker {n}"), cx);
     }
 
     // Monitoring and level
 
     pub(crate) fn monitoring(&self) -> bool {
-        self.open_input().is_some_and(|i| i.shared.monitor_on.load(Ordering::Relaxed))
+        self.monitor_after_open || self.open_input().is_some_and(|i| i.shared.monitor_on.load(Ordering::Relaxed))
     }
 
     pub(crate) fn toggle_monitor(&mut self, cx: &mut Context<Self>) {
         let Some(input) = self.open_input() else {
+            // Not open yet: monitor (or not) as soon as it is.
+            self.monitor_after_open = !self.monitor_after_open;
+            let on = self.monitor_after_open;
             self.ensure_input(false, cx);
+            self.monitor_after_open = on;
+            cx.notify();
             return;
         };
         let on = !input.shared.monitor_on.load(Ordering::Relaxed);
         input.shared.monitor_on.store(on, Ordering::Relaxed);
         input.send(Command::Monitor(on));
-        self.show_osd(if on { "Monitoring: use headphones" } else { "Monitoring off" }, cx);
+        if on {
+            // The one thing the button can't say: monitoring through speakers feeds back.
+            self.show_osd("Monitoring: use headphones", cx);
+        }
         cx.notify();
     }
 
@@ -492,31 +464,6 @@ impl Studio {
         cx.notify();
     }
 
-    /// Nudges the level by `change_db`.
-    pub(crate) fn nudge_level(&mut self, change_db: f32, cx: &mut Context<Self>) {
-        match (self.level, self.open_input().and_then(|i| i.device_id.clone())) {
-            (Some(_), Some(id)) => {
-                let work = cx.background_executor().spawn(async move { gain::adjust_db(&id, change_db) });
-                cx.spawn(async move |this, cx| {
-                    let result = work.await;
-                    this.update(cx, |studio, cx| match result {
-                        Ok(level) => {
-                            studio.level = Some(level);
-                            cx.notify();
-                        }
-                        Err(err) => studio.show_osd(format!("Couldn't change the level: {err}"), cx),
-                    })
-                    .ok();
-                })
-                .detach();
-            }
-            _ => {
-                let db = self.prefs.read(cx).soft_gain_db + change_db;
-                self.set_soft_gain(db, cx);
-            }
-        }
-    }
-
     fn set_soft_gain(&mut self, db: f32, cx: &mut Context<Self>) {
         let (lo, hi) = SOFT_GAIN_RANGE;
         let db = db.clamp(lo, hi);
@@ -550,45 +497,6 @@ impl Studio {
         .detach();
     }
 
-    // Auto-level
-
-    pub(crate) fn start_auto_level(&mut self, cx: &mut Context<Self>) {
-        if self.auto_level.is_some() {
-            self.auto_level = None;
-            self.show_osd("Auto-level stopped", cx);
-            self.release_input(cx);
-            return;
-        }
-        self.auto_level = Some(AutoLevel { started: Instant::now(), peak: 0.0 });
-        self.ensure_input(false, cx);
-        self.ensure_tick(cx);
-        cx.notify();
-    }
-
-    fn finish_auto_level(&mut self, cx: &mut Context<Self>) {
-        let Some(auto) = self.auto_level.take() else { return };
-        let peak_db = audio::db(auto.peak);
-        if peak_db < -60.0 {
-            self.show_osd("Didn't hear anything. Speak while it listens.", cx);
-            self.release_input(cx);
-            return;
-        }
-        let change = AUTO_TARGET_DB - peak_db;
-        if change.abs() < 1.0 {
-            self.show_osd("The level is right: peaks near -12 dBFS", cx);
-        } else {
-            self.nudge_level(change, cx);
-            self.show_osd(format!("Level {} by {:.0} dB: peaks near -12 dBFS", if change > 0.0 { "raised" } else { "lowered" }, change.abs()), cx);
-        }
-        self.meter.clipped = false;
-        self.release_input(cx);
-    }
-
-    pub(crate) fn auto_level_left(&self) -> Option<u64> {
-        let auto = self.auto_level.as_ref()?;
-        Some(AUTO_LEVEL_FOR.saturating_sub(auto.started.elapsed()).as_secs() + 1)
-    }
-
     // The Input panel's choices
 
     pub(crate) fn pick_device(&mut self, id: Option<String>, cx: &mut Context<Self>) {
@@ -606,8 +514,17 @@ impl Studio {
             self.show_osd("Stop the take to change the format", cx);
             return;
         }
+        let before = self.input_settings(cx);
         self.prefs.update(cx, |p, cx| p.change(edit, cx));
-        self.reopen_input(cx);
+        let after = self.input_settings(cx);
+        // The bit depth is only how a take is written: the input stays open.
+        if let InputState::Open(input) = &mut self.input {
+            input.kind = after.kind;
+        }
+        if (InputSettings { kind: before.kind, ..after }) != before {
+            self.reopen_input(cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn clear_clip(&mut self, cx: &mut Context<Self>) {

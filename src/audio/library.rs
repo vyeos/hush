@@ -6,7 +6,6 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 
-use super::decode;
 use super::wav;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -15,10 +14,8 @@ pub struct Entry {
     pub name: String,
     pub modified: SystemTime,
     pub bytes: u64,
-    /// Seconds, when the header says (WAV files; others show their size).
+    /// Seconds, when the header says.
     pub seconds: Option<u64>,
-    /// The transcript's text, lower-cased, for search.
-    pub transcript: Option<String>,
 }
 
 /// The default folder: Documents/Hush (or ~/Hush without a Documents folder).
@@ -28,7 +25,7 @@ pub fn default_folder() -> Option<PathBuf> {
     Some(if docs.is_dir() { docs.join("Hush") } else { home.join("Hush") })
 }
 
-/// Lists the audio files in `folder`, newest first. Recordings Hush was
+/// Lists the WAV recordings in `folder`, newest first. Recordings Hush was
 /// still writing when it stopped (a `.recording` marker beside them) are
 /// repaired first; their names come back in the second list.
 pub fn scan(folder: &Path) -> (Vec<Entry>, Vec<String>) {
@@ -50,7 +47,7 @@ pub fn scan(folder: &Path) -> (Vec<Entry>, Vec<String>) {
             }
             continue;
         }
-        if !decode::is_audio(&path) {
+        if !is_wav(&path) {
             continue;
         }
         let Ok(meta) = item.metadata() else { continue };
@@ -66,31 +63,29 @@ pub fn scan(folder: &Path) -> (Vec<Entry>, Vec<String>) {
 
 pub fn entry(path: &Path) -> Option<Entry> {
     let meta = std::fs::metadata(path).ok()?;
-    let seconds =
-        decode::is_wav(path).then(|| wav::peek(path).ok().map(|i| i.frames() / i.rate.max(1) as u64)).flatten();
+    let seconds = wav::peek(path).ok().map(|i| i.frames() / i.rate.max(1) as u64);
     Some(Entry {
         name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
         path: path.to_owned(),
         modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
         bytes: meta.len(),
         seconds,
-        transcript: super::transcribe::text_of(path).map(|t| t.to_lowercase()),
     })
 }
 
 impl Entry {
-    /// Whether the name or what was said matches every word of `query`.
+    /// Whether the name matches every word of `query`.
     pub fn matches(&self, query: &str) -> bool {
         let name = self.name.to_lowercase();
         query.split_whitespace().all(|w| {
             let w = w.to_lowercase();
-            name.contains(&w) || self.transcript.as_ref().is_some_and(|t| t.contains(&w))
+            name.contains(&w)
         })
     }
 }
 
-/// Renames a recording within its folder, keeping its extension, and moves
-/// its transcript along. Returns the new path.
+/// Renames a recording within its folder, keeping its extension. Returns the
+/// new path.
 pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf> {
     let name = new_name.trim();
     if name.is_empty() {
@@ -108,15 +103,17 @@ pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf> {
         bail!("There's already a recording called {name}");
     }
     std::fs::rename(path, &to).with_context(|| format!("Couldn't rename {}", path.display()))?;
-    super::transcribe::rename(path, &to);
     Ok(to)
 }
 
-/// Moves a recording to the Recycle Bin / Trash, and forgets its transcript.
+/// Moves a recording to the Recycle Bin / Trash.
 pub fn trash(path: &Path) -> Result<()> {
-    trash::delete(path).with_context(|| format!("Couldn't move {} to the trash", path.display()))?;
-    super::transcribe::forget(path);
-    Ok(())
+    trash::delete(path).with_context(|| format!("Couldn't move {} to the trash", path.display()))
+}
+
+/// Whether `path` is a WAV file, by its extension.
+pub fn is_wav(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"))
 }
 
 /// A free name in `folder` for a new take, from the naming pattern.
@@ -295,7 +292,6 @@ pub fn when(t: SystemTime, now: SystemTime) -> String {
 mod tests {
     use super::*;
 
-
     #[test]
     fn dates() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
@@ -315,16 +311,15 @@ mod tests {
     }
 
     #[test]
-    fn search_matches_name_and_words() {
+    fn search_matches_every_word_of_the_name() {
         let e = Entry {
             path: "x.wav".into(),
             name: "Interview Sam".into(),
             modified: SystemTime::UNIX_EPOCH,
             bytes: 0,
             seconds: None,
-            transcript: Some("we talked about the garden".into()),
         };
-        assert!(e.matches("sam garden"));
+        assert!(e.matches("sam interview"));
         assert!(!e.matches("sam kitchen"));
     }
 

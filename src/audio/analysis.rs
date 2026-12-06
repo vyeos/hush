@@ -1,11 +1,9 @@
 //! What Hush keeps in memory about a recording, worked out in one pass over
-//! the file when it opens: the waveform overview (lowest and highest sample
-//! per block, in halving levels like Still's textures) and the loudness
-//! envelope (RMS per 10 ms) that silence detection reads.
+//! the file when it opens: the waveform overview, the lowest and highest
+//! sample per block, in halving levels like Still's textures.
 //!
-//! Bound: the overview is 4 bytes per 256 frames plus about the same again
-//! for the coarser levels, and the envelope 4 bytes per 10 ms. An hour at
-//! 48 kHz is about 5.4 MB and 1.4 MB.
+//! Bound: 4 bytes per 256 frames plus about the same again for the coarser
+//! levels, about 5.4 MB for an hour at 48 kHz.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,18 +11,12 @@ use super::source::Source;
 
 /// Frames per block in the finest level of the overview.
 pub const BLOCK: usize = 256;
-/// The envelope's window.
-pub const ENV_MS: u32 = 10;
 
 pub struct Overview {
-    pub rate: u32,
     pub frames: u64,
     /// `levels[k]` holds (min, max) per `BLOCK << k` frames, across channels,
     /// as `i16`.
     pub levels: Vec<Vec<(i16, i16)>>,
-    /// RMS per `env_frames` frames, in dBFS (the channels' mean power).
-    pub env: Vec<f32>,
-    pub env_frames: usize,
 }
 
 fn to_i16(v: f32) -> i16 {
@@ -35,13 +27,10 @@ fn to_i16(v: f32) -> i16 {
 pub fn analyze(source: &Source, cancel: &AtomicBool) -> Option<Overview> {
     let channels = source.channels();
     let frames = source.frames();
-    let rate = source.rate();
-    let env_frames = (rate * ENV_MS / 1000).max(1) as usize;
     let mut level0 = Vec::with_capacity((frames as usize).div_ceil(BLOCK));
-    let mut env = Vec::with_capacity((frames as usize).div_ceil(env_frames));
 
-    // Read in chunks that are whole blocks and whole envelope windows.
-    let chunk = BLOCK * env_frames * 4 / gcd(BLOCK, env_frames);
+    // Read in chunks of whole blocks.
+    let chunk = BLOCK * 64;
     let mut buf = Vec::with_capacity(chunk * channels);
     let mut at = 0u64;
     while at < frames {
@@ -61,10 +50,6 @@ pub fn analyze(source: &Source, cancel: &AtomicBool) -> Option<Overview> {
             }
             level0.push((to_i16(lo), to_i16(hi)));
         }
-        for window in buf.chunks(env_frames * channels) {
-            let power = window.iter().map(|&s| s * s).sum::<f32>() / window.len() as f32;
-            env.push(10.0 * power.max(1e-12).log10());
-        }
         at += n as u64;
     }
 
@@ -77,11 +62,7 @@ pub fn analyze(source: &Source, cancel: &AtomicBool) -> Option<Overview> {
             .collect();
         levels.push(next);
     }
-    Some(Overview { rate, frames, levels, env, env_frames })
-}
-
-fn gcd(a: usize, b: usize) -> usize {
-    if b == 0 { a } else { gcd(b, a % b) }
+    Some(Overview { frames, levels })
 }
 
 impl Overview {
@@ -119,7 +100,7 @@ mod tests {
     use crate::audio::wav::{SampleKind, WavWriter};
 
     #[test]
-    fn overview_and_envelope() {
+    fn overview() {
         let dir = std::env::temp_dir().join("hush-tests");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("overview.wav");
@@ -129,12 +110,9 @@ mod tests {
         samples.extend((0..rate).map(|i| 0.5 * (i as f32 * 0.05).sin()));
         let mut w = WavWriter::create(&path, rate, 1, SampleKind::F32, false).unwrap();
         w.write(&samples).unwrap();
-        w.finish(&[]).unwrap();
+        w.finish().unwrap();
         let source = Source::open(&path).unwrap();
         let o = analyze(&source, &AtomicBool::new(false)).unwrap();
-        assert_eq!(o.env.len(), 200);
-        assert!(o.env[50] < -100.0);
-        assert!((o.env[150] - crate::audio::db(0.5 / 2f32.sqrt())).abs() < 0.5);
         // Ranges round out to whole blocks of the level used, so stay clear of the edge.
         let (lo, hi) = o.range(0.0, 32_000.0).unwrap();
         assert!(lo.abs() < 1e-3 && hi.abs() < 1e-3);

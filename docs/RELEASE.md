@@ -17,10 +17,9 @@ app's name and `vyeos/hush` with its repository.
 - **Tested before it ships.** Each job installs what it just built on the
   runner, checks the result, uninstalls it, and checks that nothing is left.
 - **Self-contained.** The binary carries its icons, fonts, app icon, and the
-  C and C++ it builds in (whisper.cpp, LAME, Opus). The only outside
-  dependency is what the system provides (on Linux, the packages the
-  `.deb`/`.rpm` declare: GPUI's, ALSA and PulseAudio). The speech model is
-  downloaded by the app, on request, never shipped.
+  whole engine in Rust. The only outside dependency is what the system
+  provides (on Linux, the packages the `.deb`/`.rpm` declare: GPUI's, ALSA
+  and PulseAudio).
 
 ## Release files
 
@@ -51,7 +50,7 @@ build.rs                        renders the SVGs into icon-512.png and a multi-s
 scripts/install.ps1             Windows one-liner install, update and uninstall
 scripts/install.sh              Linux and macOS one-liner install, update and uninstall
 scripts/macos-bundle.sh         builds the .app from a binary
-BUILDING.md                     building from source on each system (CMake, libclang)
+BUILDING.md                     building from source on each system
 ```
 
 ## Versioning
@@ -96,8 +95,8 @@ tags.
 
 **Linux** (`ubuntu-22.04`, for an older glibc, so the binary runs on more
 distributions)
-- Installs build dependencies: GPUI's X11 and Wayland ones, CMake and
-  libclang for whisper.cpp, and the ALSA and PulseAudio headers.
+- Installs build dependencies: GPUI's X11 and Wayland ones, and the
+  ALSA and PulseAudio headers.
 - Builds, then packages `.deb` and `.rpm` with a pinned nfpm, and a
   `.tar.gz`.
 - Installs the `.deb` with apt, checks the binary, the desktop entry and that
@@ -208,15 +207,12 @@ the checks off for all three apps.
 22.04 and macOS, with `fail-fast: false` so one broken platform doesn't hide
 the others.
 
-## Building C and C++
+## No C or C++ to build
 
-whisper-rs-sys, mp3lame-encoder and opus build their libraries from source
-and link them statically. CI needs CMake and libclang (Windows and macOS
-runners have both; Linux installs `cmake libclang-dev`). The first build of
-whisper.cpp takes minutes; `Swatinem/rust-cache` keeps it after that.
-[BUILDING.md](../BUILDING.md) has the steps for a machine of your own,
-including MSYS2 clang on Windows (bindgen then needs
-`--target=x86_64-pc-windows-msvc` and the MSVC include paths).
+Hush has no C or C++ libraries of its own to compile, so CI needs nothing
+beyond Rust and the system headers above. `Swatinem/rust-cache` keeps the
+dependencies between runs. [BUILDING.md](../BUILDING.md) has the steps for a
+machine of your own.
 
 ## Things that bit us
 

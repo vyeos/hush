@@ -11,7 +11,7 @@ use crate::theme::{self, MONO_FONT};
 use crate::viewer::Studio;
 use crate::viewer::record::FLOOR_DB;
 
-/// Where the meter turns from "good" to "loud": the auto-level target.
+/// Where the meter turns from "good" to "loud": peaks for speech belong below it.
 const LOUD_DB: f32 = -12.0;
 /// The scale under the meter.
 const SCALE: [f32; 7] = [-60.0, -48.0, -36.0, -24.0, -12.0, -6.0, 0.0];

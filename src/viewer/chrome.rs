@@ -12,29 +12,18 @@ const CHROME_HIDE_AFTER: Duration = Duration::from_millis(2200);
 const OSD_FOR: Duration = Duration::from_millis(1600);
 
 impl Studio {
-    /// Closes the topmost thing: a menu, a dialog or panel, silence mode,
-    /// the selection, then full screen.
+    /// Closes the topmost thing: a menu, the rename box, a panel, then full screen.
     pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.leaving.is_some() {
-            self.answer_leave(super::LeaveAnswer::Cancel, window, cx);
-            return;
-        }
         if self.menu.is_some() {
             self.menu = None;
         } else if self.renaming.is_some() {
             self.cancel_rename(window, cx);
-        } else if self.export_dialog.is_some() {
-            self.export_dialog = None;
         } else if self.help {
             self.help = false;
         } else if self.settings_open {
             self.settings_open = false;
         } else if self.input_open {
             self.close_input_panel(cx);
-        } else if self.silence.is_some() {
-            self.silence = None;
-        } else if self.selection.is_some() {
-            self.selection = None;
         } else if window.is_fullscreen() {
             window.toggle_fullscreen();
         }
@@ -100,6 +89,16 @@ impl Studio {
         cx.notify();
     }
 
+    /// The close button (or Alt F4, Ctrl Q): a take in progress is finished first.
+    pub(crate) fn should_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.recording.is_some() {
+            self.stop_take(cx);
+            self.show_osd("Finishing the take. Close again to quit.", cx);
+            return false;
+        }
+        true
+    }
+
     /// A short message in the corner of the stage.
     pub(crate) fn show_osd(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.osd = Some(text.into());
@@ -137,10 +136,7 @@ impl Studio {
                     && !studio.settings_open
                     && !studio.input_open
                     && studio.menu.is_none()
-                    && studio.drag.is_none()
-                    && studio.silence.is_none()
-                    && studio.export_dialog.is_none()
-                    && studio.leaving.is_none();
+                    && studio.drag.is_none();
                 if idle && studio.chrome_visible {
                     studio.chrome_visible = false;
                     studio.chrome_gen += 1;

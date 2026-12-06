@@ -4,11 +4,12 @@
 
 use gpui::{prelude::*, *};
 
+use super::menu;
 use super::widgets::{brand_mark, icon_button, tip};
 use crate::family;
 use crate::theme::{self, MONO_FONT};
-use crate::viewer::Studio;
-use crate::viewer::keys::{INPUT_KEYS, LIBRARY_KEYS, OPEN_KEYS, Quit, SETTINGS_KEYS};
+use crate::viewer::{Menu, Studio};
+use crate::viewer::keys::{INPUT_KEYS, LIBRARY_KEYS, Quit, SETTINGS_KEYS};
 
 impl Studio {
     pub(crate) fn render_titlebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -88,8 +89,7 @@ impl Studio {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_library(cx))),
                     )
                     .child(brand_mark())
-                    .child(self.render_name())
-                    .when_some(self.details(), |d, details| d.child(render_details(details))),
+                    .child(self.render_name(cx)),
             )
             .child(
                 div()
@@ -100,12 +100,6 @@ impl Studio {
                     .when_some(family::panel::update_button(&self.settings, cx), |d, button| {
                         d.child(div().mr(px(6.)).child(button))
                     })
-                    .child(
-                        icon_button("tb-open", "folder", false, true)
-                            .occlude()
-                            .tooltip(tip("Open a recording", Some(OPEN_KEYS)))
-                            .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
-                    )
                     .child(
                         icon_button("tb-input", "mic", self.input_open, true)
                             .occlude()
@@ -142,16 +136,116 @@ impl Studio {
             })
     }
 
-    pub(crate) fn render_name(&self) -> impl IntoElement {
+    /// The name in the title bar. With a file open it is a button: a click
+    /// opens the file's info (path, details, Copy path, Show in folder).
+    pub(crate) fn render_name(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let path = match &self.recording {
+            Some(take) => Some(take.path.clone()),
+            None => self.doc.as_ref().map(|d| d.path.clone()),
+        };
+        let open = self.menu == Some(Menu::Info);
+        let name = if self.title.is_empty() { SharedString::from("Nothing open") } else { self.title.clone() };
+
         div()
+            .relative()
             .min_w_0()
-            .truncate()
-            .text_color(if self.title.is_empty() { theme::text_faint() } else { theme::text() })
-            .child(if self.title.is_empty() { SharedString::from("Nothing open") } else { self.title.clone() })
+            .flex_shrink()
+            .child(
+                div()
+                    .id("file-name")
+                    .occlude()
+                    .h(px(26.))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .min_w_0()
+                    .rounded(px(3.))
+                    .when(path.is_some(), |d| {
+                        d.cursor_pointer()
+                            .hover(|s| s.bg(theme::hover()))
+                            .when(open, |d| d.bg(theme::active()))
+                            .tooltip(tip("File info", None))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_menu(Menu::Info, cx);
+                            }))
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(if self.title.is_empty() { theme::text_faint() } else { theme::text() })
+                            .child(name),
+                    )
+                    .when(path.is_some(), |d| {
+                        d.child(svg().flex_none().path("icons/down.svg").size(px(14.)).text_color(theme::text_faint()))
+                    }),
+            )
+            .when_some(path.filter(|_| open), |d, path| {
+                d.child(menu::popover(Corner::BottomLeft, Corner::TopLeft, self.render_file_info(path, cx)))
+            })
+    }
+
+    fn render_file_info(&self, path: std::path::PathBuf, cx: &mut Context<Self>) -> impl IntoElement {
+        let full = path.to_string_lossy().into_owned();
+        let show = path.clone();
+        menu::panel("file-info")
+            .w(px(300.))
+            .child(menu::heading("File"))
+            .child(
+                div()
+                    .px(px(10.))
+                    .pb(px(4.))
+                    .font_family(MONO_FONT)
+                    .text_size(px(11.5))
+                    .line_height(px(17.))
+                    .text_color(theme::text())
+                    .child(full.clone()),
+            )
+            .when_some(self.details(), |d, details| {
+                d.child(
+                    div()
+                        .px(px(10.))
+                        .pb(px(6.))
+                        .font_family(MONO_FONT)
+                        .text_size(px(11.5))
+                        .line_height(px(17.))
+                        .text_color(theme::text_faint())
+                        .child(details),
+                )
+            })
+            .child(menu::separator())
+            .child(info_row("info-copy", "Copy path").on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
+                this.menu = None;
+                cx.notify();
+            })))
+            .child(
+                info_row("info-show", if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in folder" })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.show_in_folder(&show, cx);
+                })),
+            )
     }
 }
 
-/// Size, format and file size, in mono after the name.
-pub(crate) fn render_details(details: String) -> impl IntoElement {
-    div().flex_none().font_family(MONO_FONT).text_size(px(11.5)).text_color(theme::text_faint()).child(details)
+/// An action row in the file-info panel: no check column, so the label lines
+/// up with the path above it.
+fn info_row(id: &'static str, text: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .mx(px(4.))
+        .h(px(28.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .rounded(px(2.))
+        .cursor_pointer()
+        .text_color(theme::text_muted())
+        .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
+        .active(|s| s.bg(theme::active()))
+        .child(text)
 }

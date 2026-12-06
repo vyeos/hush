@@ -2,10 +2,10 @@
 //!
 //! ```text
 //! ┌───────────────────────────── titlebar ─────────────────────────────┐
-//! │ library │  stage: waveform, ruler, markers, selection, playhead;   │ transcript │
-//! │ (list,  │         the take as it records; empty / loading / error  │ (words,    │
-//! │ search) │         states; message; help, settings and input panels │  search)   │
-//! │         ├───────── bars: edit bar, recording bar or silence bar ───┤            │
+//! │ library │  stage: waveform, ruler, playhead; the take as            │
+//! │ (list,  │         it records; empty / loading / error states;      │
+//! │ search) │         message; help, settings and input panels         │
+//! │         ├───────── bars: the play bar or the recording bar ────────┤
 //! └────────────────────────────────────────────────────────────────────┘
 //! full screen: the title and bar float over the stage (bars)
 //! ```
@@ -15,8 +15,6 @@
 //! [`crate::theme`]; the rules behind them in docs/DESIGN.md.
 
 mod bars;
-mod dialog;
-mod export;
 mod help;
 pub mod input;
 mod input_panel;
@@ -25,63 +23,28 @@ pub mod menu;
 mod meter;
 mod stage;
 mod titlebar;
-mod transcript;
 mod wave;
 pub mod widgets;
 
 use gpui::{prelude::*, *};
 
-use crate::audio::edit::FadeKind;
 use crate::theme::{self, UI_FONT};
 use crate::viewer::keys::*;
-use crate::viewer::{LeaveAnswer, Status, Studio};
+use crate::viewer::{Status, Studio};
 
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare_frame(window, cx);
 
         let fullscreen = self.fullscreen;
-        let leaving = self.leaving.as_ref().map(|l| l.name.clone());
-        let dialog = leaving.is_some() || self.export_dialog.is_some();
-        let hide_cursor = fullscreen && !self.chrome_visible && !dialog;
+        let hide_cursor = fullscreen && !self.chrome_visible;
         let this = cx.entity().downgrade();
         let prefs = self.prefs(cx);
         let library = prefs.library_open && !fullscreen;
-        let transcript = prefs.transcript_open && !fullscreen && self.recording.is_none();
 
         div()
             .id("studio")
-            // While a dialog is up only its own keys work (GPUI matches bindings
-            // before key listeners see the key).
-            .key_context(if dialog { "Dialog" } else { "Studio" })
-            .when(leaving.is_some(), |d| {
-                d.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    let stroke = &event.keystroke;
-                    let answer = match stroke.key.as_str() {
-                        "enter" => LeaveAnswer::Save,
-                        "escape" => LeaveAnswer::Cancel,
-                        "s" if stroke.modifiers.secondary() && stroke.modifiers.shift => LeaveAnswer::SaveAs,
-                        "s" if stroke.modifiers.secondary() => LeaveAnswer::Save,
-                        _ => return,
-                    };
-                    cx.stop_propagation();
-                    this.answer_leave(answer, window, cx);
-                }))
-            })
-            .when(self.export_dialog.is_some() && leaving.is_none(), |d| {
-                d.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
-                    "enter" => {
-                        cx.stop_propagation();
-                        this.confirm_export(window, cx);
-                    }
-                    "escape" => {
-                        cx.stop_propagation();
-                        this.export_dialog = None;
-                        cx.notify();
-                    }
-                    _ => {}
-                }))
-            })
+            .key_context("Studio")
             .size_full()
             .relative()
             .flex()
@@ -91,16 +54,8 @@ impl Render for Studio {
             .text_size(px(theme::UI_SIZE))
             .text_color(theme::text())
             .when(hide_cursor, |d| d.cursor(CursorStyle::None))
-            .on_action(cx.listener(|this, _: &Record, window, cx| this.toggle_record(window, cx)))
+            .on_action(cx.listener(|this, _: &Record, _, cx| this.toggle_record(cx)))
             .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.play_pause(cx)))
-            .on_action(cx.listener(|this, _: &AddMarker, _, cx| this.add_marker(cx)))
-            .on_action(cx.listener(|this, _: &CutSelection, _, cx| this.cut_selection(cx)))
-            .on_action(cx.listener(|this, _: &KeepSelection, _, cx| this.keep_selection(cx)))
-            .on_action(cx.listener(|this, _: &FadeIn, _, cx| this.fade(FadeKind::In, cx)))
-            .on_action(cx.listener(|this, _: &FadeOut, _, cx| this.fade(FadeKind::Out, cx)))
-            .on_action(cx.listener(|this, _: &SilenceMode, _, cx| this.toggle_silence(cx)))
-            .on_action(cx.listener(|this, _: &ApplySilence, _, cx| this.apply_silence(cx)))
-            .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &SeekBack, _, cx| this.seek_by(-crate::viewer::playback::SEEK_BIG, cx)))
             .on_action(cx.listener(|this, _: &SeekForward, _, cx| this.seek_by(crate::viewer::playback::SEEK_BIG, cx)))
             .on_action(
@@ -111,33 +66,19 @@ impl Render for Studio {
             )
             .on_action(cx.listener(|this, _: &GoStart, _, cx| this.seek(0, cx)))
             .on_action(cx.listener(|this, _: &GoEnd, _, cx| this.seek(u64::MAX, cx)))
-            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
-            .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
-            .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
-            .on_action(cx.listener(|this, _: &SaveCopy, window, cx| this.save_copy(window, cx)))
-            .on_action(cx.listener(|this, _: &Export, _, cx| this.open_export(cx)))
-            .on_action(cx.listener(|this, _: &Open, window, cx| this.prompt_open(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_by(1, None, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_by(-1, None, cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.zoom_fit(cx)))
             .on_action(cx.listener(|this, _: &ToggleLibrary, _, cx| this.toggle_library(cx)))
-            .on_action(cx.listener(|this, _: &ToggleTranscript, _, cx| this.toggle_transcript(cx)))
             .on_action(cx.listener(|this, _: &ToggleInput, _, cx| this.toggle_input_panel(cx)))
-            .on_action(cx.listener(|this, _: &FindInTranscript, window, cx| this.find_in_transcript(window, cx)))
-            .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
+            .on_action(cx.listener(|_, _: &ToggleMaximize, window, _| crate::platform::toggle_maximize(window)))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleHelp, _, cx| this.toggle_help(cx)))
             .on_action(cx.listener(|this, _: &ToggleSettings, _, cx| this.toggle_settings(cx)))
-            // Handled here rather than app-wide so a take is finished and unsaved
-            // edits are asked about first.
-            .on_action(cx.listener(|this, _: &Quit, window, cx| {
-                if this.should_close(window, cx) {
+            // Handled here rather than app-wide so a take is finished first.
+            .on_action(cx.listener(|this, _: &Quit, _, cx| {
+                if this.should_close(cx) {
                     cx.quit();
-                }
-            }))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                if let Some(path) = paths.paths().first() {
-                    this.open_checked(path.clone(), window, cx);
                 }
             }))
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| this.reveal_chrome(cx)))
@@ -178,11 +119,28 @@ impl Render for Studio {
                             .flex_col()
                             .child(self.render_stage(window, cx))
                             .when(!fullscreen, |d| d.child(self.render_bottom_bar(cx))),
-                    )
-                    .when(transcript, |d| d.child(self.render_transcript(cx))),
+                    ),
             )
-            .when_some(self.export_dialog, |d, choice| d.child(self.render_export_dialog(choice, cx)))
-            .when_some(leaving, |d, name| d.child(self.render_leave_dialog(name, cx)))
+            // An open menu closes on a press anywhere else: a transparent layer
+            // over the window catches it (the menu itself is drawn above, deferred).
+            .when(self.menu.is_some(), |d| {
+                d.child(
+                    div()
+                        .id("menu-dismiss")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.menu = None;
+                            cx.notify();
+                        }))
+                        .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            cx.notify();
+                        })),
+                )
+            })
     }
 }
 
@@ -210,7 +168,7 @@ impl Studio {
         }
     }
 
-    /// "4:12.6 · 48 kHz · Mono · 24-bit · 36.2 MB · Edited"
+    /// "4:12 · 48 kHz · Mono · 36.2 MB"
     pub(crate) fn details(&self) -> Option<String> {
         if let Some(take) = &self.recording {
             let input = self.open_input()?;
@@ -229,9 +187,6 @@ impl Studio {
         ];
         if doc.bytes > 0 {
             parts.push(crate::audio::format_bytes(doc.bytes));
-        }
-        if doc.edited() {
-            parts.push("Edited".into());
         }
         Some(parts.join("  ·  "))
     }

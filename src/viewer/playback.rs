@@ -1,16 +1,13 @@
 //! Playing and seeking, the waveform's zoom and scroll, and pointing at it:
-//! click to play from there, drag to select, the wheel to scroll and zoom.
-//!
-//! Frames here are timeline frames (the edit as it plays) unless named
-//! source frames.
+//! click (or drag) to move the playhead, the wheel to scroll and zoom.
 
 use std::sync::Arc;
 
 use gpui::*;
 
 use super::Studio;
-use crate::audio::analysis::Overview;
-use crate::audio::edit::Edits;
+use crate::audio::analysis::{BLOCK, Overview};
+use crate::audio::source::Source;
 
 /// The closest zoom: a few frames per pixel.
 const MIN_FRAMES_PER_PX: f64 = 4.0;
@@ -18,82 +15,101 @@ const ZOOM_STEP: f64 = 1.5;
 /// Left / Right and Shift Left / Right, in seconds.
 pub const SEEK_BIG: f64 = 5.0;
 pub const SEEK_SMALL: f64 = 1.0;
-/// A press that moves less than this is a click, not a selection.
-const DRAG_SLOP: f32 = 3.0;
 
 #[derive(Clone, Copy)]
 pub enum Drag {
-    /// Selecting from `anchor` (a timeline frame).
-    Select { anchor: u64, from_x: f32, moved: bool },
+    /// Moving the playhead along the waveform; `resume` plays again on release.
+    Scrub { resume: bool },
 }
 
 /// The waveform as drawn: the lowest and highest sample under each column,
-/// worked out again only when the edit, the view or the width changes (not
-/// as the playhead moves).
+/// worked out again only when the recording, the view or the width changes
+/// (not as the playhead moves).
 #[derive(Default)]
 pub struct WaveCache {
-    pub key: Option<(usize, usize, u64, u64, u32)>,
+    pub key: Option<(usize, u64, u64, u32)>,
     pub columns: Arc<Vec<(f32, f32)>>,
 }
 
 impl WaveCache {
-    /// Columns for `width` pixels starting at timeline frame `start`, `per_px`
-    /// frames each.
+    /// Columns for `width` pixels starting at frame `start`, `per_px` frames each.
     pub fn columns(
         &mut self,
-        key: (usize, usize),
+        key: usize,
         overview: &Overview,
-        edits: &Edits,
+        source: &Source,
         start: f64,
         per_px: f64,
         width: u32,
     ) -> Arc<Vec<(f32, f32)>> {
-        let full = (key.0, key.1, start.to_bits(), per_px.to_bits(), width);
+        let full = (key, start.to_bits(), per_px.to_bits(), width);
         if self.key != Some(full) {
-            self.columns = Arc::new(columns(overview, edits, start, per_px, width));
+            self.columns = Arc::new(if per_px < BLOCK as f64 {
+                sample_columns(source, start, per_px, width)
+            } else {
+                columns(overview, start, per_px, width)
+            });
             self.key = Some(full);
         }
         self.columns.clone()
     }
 }
 
-/// Walks the kept stretches once, column by column.
-fn columns(overview: &Overview, edits: &Edits, start: f64, per_px: f64, width: u32) -> Vec<(f32, f32)> {
-    let mut out = Vec::with_capacity(width as usize);
-    let mut seg = 0usize;
-    let mut seg_start = 0f64; // timeline frame where `seg` starts
-    for x in 0..width {
-        let t0 = start + x as f64 * per_px;
-        let t1 = t0 + per_px;
-        while seg < edits.segments.len() {
-            let len = (edits.segments[seg].end - edits.segments[seg].start) as f64;
-            if t0 >= seg_start + len {
-                seg_start += len;
-                seg += 1;
-            } else {
-                break;
-            }
-        }
-        let (mut lo, mut hi) = (0f32, 0f32);
-        let mut any = false;
-        let (mut s, mut s_start) = (seg, seg_start);
-        while s < edits.segments.len() && s_start < t1 {
-            let r = &edits.segments[s];
-            let len = (r.end - r.start) as f64;
-            let a = (t0.max(s_start) - s_start) + r.start as f64;
-            let b = (t1.min(s_start + len) - s_start) + r.start as f64;
-            if let Some((l, h)) = overview.range(a, b.max(a + 1.0)) {
-                let gain = edits.fade_gain(((a + b) / 2.0) as u64);
-                lo = if any { lo.min(l * gain) } else { l * gain };
-                hi = if any { hi.max(h * gain) } else { h * gain };
-                any = true;
-            }
-            s_start += len;
-            s += 1;
-        }
-        out.push(if any { (lo, hi) } else { (0., 0.) });
+/// Zoomed in past the overview's blocks, which would show as flat steps:
+/// the samples themselves, joined by straight lines, so the wave is drawn as
+/// the curve it is. Reads only what is on screen.
+fn sample_columns(source: &Source, start: f64, per_px: f64, width: u32) -> Vec<(f32, f32)> {
+    let len = source.frames();
+    let first = start.floor().max(0.0) as u64;
+    let last = ((start + per_px * width as f64).ceil() as u64 + 2).min(len);
+    if first >= last {
+        return vec![(0., 0.); width as usize];
     }
-    out
+    // Frames `first..last`: the lowest and highest channel of each.
+    let channels = source.channels().max(1);
+    let mut buf = Vec::new();
+    source.read(first, (last - first) as usize, &mut buf);
+    let frames: Vec<(f32, f32)> = buf
+        .chunks_exact(channels)
+        .map(|frame| frame.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &s| (lo.min(s), hi.max(s))))
+        .collect();
+    let Some(end) = frames.len().checked_sub(1) else { return vec![(0., 0.); width as usize] };
+    // The line between samples at a fractional frame.
+    let line = |t: f64| {
+        let x = (t - first as f64).clamp(0.0, end as f64);
+        let i = x as usize;
+        let (a, b) = (frames[i], frames[(i + 1).min(end)]);
+        let f = (x - i as f64) as f32;
+        (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)
+    };
+    (0..width)
+        .map(|x| {
+            let t0 = start + x as f64 * per_px;
+            if t0 >= len as f64 {
+                return (0., 0.);
+            }
+            let t1 = t0 + per_px;
+            let (a, b) = (line(t0), line(t1));
+            let (mut lo, mut hi) = (a.0.min(b.0), a.1.max(b.1));
+            let inside = (t0.ceil().max(first as f64) as u64)..(t1.ceil() as u64).min(first + frames.len() as u64);
+            for i in inside {
+                let v = frames[(i - first) as usize];
+                lo = lo.min(v.0);
+                hi = hi.max(v.1);
+            }
+            (lo, hi)
+        })
+        .collect()
+}
+
+/// A column per pixel from the overview.
+fn columns(overview: &Overview, start: f64, per_px: f64, width: u32) -> Vec<(f32, f32)> {
+    (0..width)
+        .map(|x| {
+            let a = start + x as f64 * per_px;
+            overview.range(a, (a + per_px).max(a + 1.0)).unwrap_or((0., 0.))
+        })
+        .collect()
 }
 
 impl Studio {
@@ -119,8 +135,7 @@ impl Studio {
         }
     }
 
-    /// Plays from `at`, or from the playhead (from the start if it is at the end,
-    /// or the selection's start if there is one).
+    /// Plays from `at`, or from the playhead (from the start if it is at the end).
     pub(crate) fn play_from(&mut self, at: Option<u64>, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.as_ref() else { return };
         let len = doc.len();
@@ -129,10 +144,10 @@ impl Studio {
         }
         let mut from = at.unwrap_or(self.playhead);
         if at.is_none() && from >= len.saturating_sub(1) {
-            from = self.selection.map_or(0, |s| s.0);
+            from = 0;
         }
         self.playhead = from.min(len);
-        self.player.play(doc.source.clone(), doc.edits.clone(), self.playhead);
+        self.player.play(doc.source.clone(), self.playhead);
         self.ensure_tick(cx);
         cx.notify();
     }
@@ -142,14 +157,6 @@ impl Studio {
             self.playhead = self.player.position();
             self.player.pause();
             cx.notify();
-        }
-    }
-
-    /// The edit changed while playing: carry on from the same place in it.
-    pub(crate) fn replay_if_playing(&mut self, cx: &mut Context<Self>) {
-        if self.player.playing() {
-            let at = self.player.position().min(self.doc.as_ref().map_or(0, |d| d.len()));
-            self.play_from(Some(at), cx);
         }
     }
 
@@ -219,7 +226,7 @@ impl Studio {
         }
     }
 
-    /// Zooms in (`steps` > 0) or out around timeline frame `around`.
+    /// Zooms in (`steps` > 0) or out around frame `around`.
     pub(crate) fn zoom_by(&mut self, steps: i32, around: Option<u64>, cx: &mut Context<Self>) {
         let Some(len) = self.doc.as_ref().map(|d| d.len()) else { return };
         let width = self.wave_width();
@@ -244,7 +251,7 @@ impl Studio {
         cx.notify();
     }
 
-    /// The timeline frame under window x.
+    /// The frame under window x.
     pub(crate) fn frame_at(&self, x: Pixels) -> u64 {
         let bounds = self.wave_bounds.get();
         let width = f32::from(bounds.size.width);
@@ -259,27 +266,14 @@ impl Studio {
     pub(crate) fn wave_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle);
         self.menu = None;
-        if !self.ready() || self.silence.is_some() {
+        if !self.ready() {
             return;
         }
+        // A click moves the playhead there (and plays from there while playing);
+        // dragging keeps moving it.
         let at = self.frame_at(event.position.x);
-        if event.modifiers.shift {
-            let anchor = match self.selection {
-                Some((a, b)) => {
-                    if at.abs_diff(a) > at.abs_diff(b) {
-                        a
-                    } else {
-                        b
-                    }
-                }
-                None => self.position(),
-            };
-            self.selection = Some((anchor.min(at), anchor.max(at)));
-            self.drag = Some(Drag::Select { anchor, from_x: f32::from(event.position.x), moved: true });
-        } else {
-            self.drag = Some(Drag::Select { anchor: at, from_x: f32::from(event.position.x), moved: false });
-        }
-        cx.notify();
+        self.drag = Some(Drag::Scrub { resume: false });
+        self.seek(at, cx);
     }
 
     pub(crate) fn pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -290,17 +284,20 @@ impl Studio {
             self.set_level_position(position, cx);
             return;
         }
-        let Some(Drag::Select { anchor, from_x, moved }) = self.drag else { return };
+        if self.drag.is_none() {
+            return;
+        }
         if !event.dragging() {
             return;
         }
-        let x = f32::from(event.position.x);
-        if !moved && (x - from_x).abs() < DRAG_SLOP {
-            return;
-        }
         let at = self.frame_at(event.position.x);
-        self.selection = Some((anchor.min(at), anchor.max(at))).filter(|(a, b)| b > a);
-        self.drag = Some(Drag::Select { anchor, from_x, moved: true });
+        if self.player.playing() {
+            // Restarting playback on every move would stutter: move the
+            // playhead, and play from there on release.
+            self.player.pause();
+            self.drag = Some(Drag::Scrub { resume: true });
+        }
+        self.playhead = at;
         cx.notify();
     }
 
@@ -310,16 +307,8 @@ impl Studio {
             cx.notify();
             return;
         }
-        let Some(Drag::Select { anchor, moved, .. }) = self.drag.take() else { return };
-        if !moved {
-            // A click: drop the selection and play from there (or move the
-            // playhead there when paused).
-            self.selection = None;
-            self.seek(anchor, cx);
-        } else if let Some((a, _)) = self.selection {
-            if !self.player.playing() {
-                self.playhead = a;
-            }
+        if let Some(Drag::Scrub { resume: true }) = self.drag.take() {
+            self.play_from(Some(self.playhead), cx);
         }
         cx.notify();
     }
@@ -350,8 +339,8 @@ impl Studio {
     }
 }
 
-/// Frames per pixel and the timeline frame at the left edge, for an edit
-/// `len` frames long shown `width` pixels wide.
+/// Frames per pixel and the frame at the left edge, for a recording `len`
+/// frames long shown `width` pixels wide.
 pub fn view_of(len: u64, zoom: Option<f64>, scroll: f64, width: f32) -> (f64, f64) {
     let len = len as f64;
     let width = width.max(1.0) as f64;

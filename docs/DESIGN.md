@@ -5,15 +5,14 @@ How Hush looks and why. Hush follows the same design guide as
 viewer, [Reel](https://github.com/vyeos/reel) and
 [Leaf](https://github.com/vyeos/leaf), and changes only the parts marked as
 per-app: the accent and the brand mark. Like Leaf, it adds to the house for
-what its content needs: a recordings sidebar, a transcript panel and a level
-meter. This copy describes the rules as Hush uses them.
+what its content needs: a recordings sidebar and a level meter. This copy describes the rules as Hush uses them.
 
 ## Principles
 
 1. **The recording is the interface.** The window is mostly the waveform.
-   Chrome sits in two thin bars, top and bottom, with the recordings list
-   and the transcript as panels that can be closed. In full screen the bars
-   float and hide.
+   Chrome sits in two thin bars, top and bottom, with the recordings list as
+   a panel that can be closed. `F` maximizes the window rather than going
+   full screen.
 2. **Small and quiet.** 16 px icons in 30 px hit areas, 14 px text. Nothing
    competes with the waveform for attention. One accent color, used
    sparingly.
@@ -26,8 +25,11 @@ meter. This copy describes the rules as Hush uses them.
 5. **Everything has a key.** Every action has a shortcut. Tooltips name the
    shortcut, and `?` opens the full list. Keys shared with the sibling apps
    are the same in all of them (see Shared keys).
-6. **One self-contained binary.** Icons, fonts and the speech engine are
-   compiled in. Only the speech model is downloaded, and only when asked.
+6. **One self-contained binary.** Icons and fonts are compiled in. Nothing
+   is downloaded but updates.
+7. **A recorder, not an editor.** Hush records, plays back and keeps the
+   files tidy. Cutting, fades and clean-up belong in the editor the
+   recording goes to next.
 
 ## Shared keys
 
@@ -36,17 +38,16 @@ On macOS, Ctrl is Cmd.
 
 | Action | Keys | Apps |
 | --- | --- | --- |
-| Full screen | `F` or `F11` | All |
-| Leave full screen | `Esc`, once nothing else is open to close | All |
+| Maximize / restore (Hush's stand-in for full screen) | `F` or `F11` | Hush |
+| Show / hide the sidebar | `Ctrl B` | Hush, Leaf |
 | Shortcuts panel | `?` | All |
 | Settings | `Ctrl ,` | All |
 | Zoom in / out | `Ctrl =` / `Ctrl -` | Still, Leaf, Hush |
 | Fit (to window, the page, or the whole recording) | `Ctrl 0` | Still, Leaf, Hush |
 
-Hush's own keys are single letters on the stage (`R` record, `Space` play,
-`M` marker, `S` silences, `I` / `O` fades, `K` keep, `Del` cut) and Ctrl
-for the rest. Single letters only work while the stage has focus, so typing
-in the search or rename boxes never triggers them.
+Hush's own keys are single letters on the stage (`R` record, `Space` play)
+and Ctrl for the rest. Single letters only work while the stage has focus, so
+typing in the search or rename boxes never triggers them.
 
 ## Type
 
@@ -55,7 +56,7 @@ in the search or rename boxes never triggers them.
 | Interface text | Barlow Semi Condensed | 14 px | Regular. Medium on buttons, SemiBold for headings. |
 | Numbers, file details, keys | Azeret Mono | 11.5–13 px | Times, lengths, levels in dB, sample rate, file size, keyboard keys. |
 | Take time | Azeret Mono | 52 px | The one large number: the length of the take while it records. |
-| Small labels | Barlow Semi Condensed | 12 px SemiBold, capitals, tracked | "READY TO RECORD", "SILENCE", "RECORDINGS", group headings. |
+| Small labels | Barlow Semi Condensed | 12 px SemiBold, capitals, tracked | "READY TO RECORD", "RECORDING", "RECORDINGS", group headings. |
 | Headline | Barlow Semi Condensed | 26–28 px SemiBold | At most one per screen. |
 
 - Both fonts are under the SIL Open Font License, bundled in `assets/fonts`
@@ -65,7 +66,7 @@ in the search or rename boxes never triggers them.
 - Tracked capitals are built letter by letter (`label()` in
   `src/ui/widgets.rs`).
 - Sentence case everywhere except small labels. Short, plain copy: "Press R
-  to record", "Nothing that long", "Removed 0:07 of silence in 6 places".
+  to record", "No recording has that name", "Stop recording first".
 
 ## Icons
 
@@ -78,7 +79,7 @@ Drawn for the app in a hairline style, in `assets/icons`.
 - The window caption buttons are thinner still (1 px).
 - **The app icon and brand mark** are the one filled shape: a waveform with
   no gap in it, eleven rounded bars rising to the middle and falling away,
-  the recording with its silences taken out (`assets/brand/logo.svg`, and
+  (`assets/brand/logo.svg`, and
   `icons/hush.svg` at 15 px in the accent). It sits on the charcoal tile
   the other apps share.
 
@@ -100,14 +101,14 @@ the house's.
 | text muted | `#a2a8b5` | Secondary text, idle icons, the waveform |
 | text faint | `#6b7280` | Details, separators, hints |
 | track | `#3a3f4a` | Meter and slider tracks |
-| **accent** | `#a48cf0` | Playhead, selection, meter, recording state, primary button, labels. **Per app.** |
+| **accent** | `#a48cf0` | Playhead, meter, recording state, primary button, labels. **Per app.** |
 | accent hover | `#b8a4f4` | |
-| accent subtle | accent at 14% | Selected chip and selection fill; what silence removal would cut |
+| accent subtle | accent at 14% | Selected chip, the open recording in the list |
 | on accent | `#15101f` | Text on the accent |
 | danger | `#c42b1c` | The clip light, a held peak near 0 dB, the close button's hover |
 
 The accent marks state: "this is recording", "this is selected", "you are
-here", "this will be cut". Red is kept for the one thing that must never be missed while
+here". Red is kept for the one thing that must never be missed while
 recording: the input clipped.
 
 ### Themes
@@ -126,60 +127,64 @@ theme in use.
   keys and meter bars 1–2 px.
 - Title bar 34 px (38 px on macOS), control bar 44 px. Icon buttons are
   30 × 30 with a 16 px icon; primary and secondary buttons 32 px tall.
-- The recordings list is 264 px wide, the transcript 320 px. Both can be
-  closed (`Ctrl L`, `Ctrl T`) to give the waveform the whole width.
-- Spacing steps: 2, 4, 6, 8, 10, 12, 16 px. Empty-state content sits at 9%
-  from the left edge, not centered.
+- The recordings list is 264 px wide. It can be closed (`Ctrl B`) to give
+  the waveform the whole width.
+- Spacing steps: 2, 4, 6, 8, 10, 12, 16 px. The empty state is one column
+  centered in the window (at most 880 px), the text left and the mark right.
 
 ## Layout
 
 ```text
-┌─ title bar: list toggle · mark · name · details ········ open · input · keys · settings ─┐
-│ recordings │ ruler                                                        │ transcript  │
-│ search     │ waveform: selection, silences, fades, joins, markers,        │ search      │
-│ list       │ playhead                                                     │ paragraphs  │
-│ folder     ├─ bar: edit, recording or silence ─────────────────────────────┤             │
-└────────────┴───────────────────────────────────────────────────────────────┴─────────────┘
+┌─ title bar: list toggle · mark · name ▾ ··········· input · keys · settings ─┐
+│ recordings │ ruler                                                    │
+│ search     │ waveform, playhead                                       │
+│ list       │                                                          │
+│            ├─ bar: play or recording ─────────────────────────────────┤
+└────────────┴──────────────────────────────────────────────────────────┘
 ```
 
-- **Title bar:** the recordings-list toggle, brand mark, name, then details
-  in the mono (length, sample rate, channels, file size, "Edited"), then
-  Open, Input, shortcuts and Settings, then the caption buttons.
-- **Edit bar:** Record and Play, the position and length, then the tools
-  (select all, cut, fade in, fade out, marker, silences, clean-up menu,
-  undo), then the text buttons Save (accent while there are unsaved edits)
-  and Export…; on the right the transcript toggle, zoom and full screen.
-- **Recording bar** swaps in while a take records: stop, pause, marker, the
-  take's time, the compact meter and monitoring, and the time left on the
+- **Title bar:** the recordings-list toggle (`Ctrl B`, at the far left: the
+  place every app with a sidebar puts it), brand mark, the name, then Input,
+  shortcuts and Settings, then the caption buttons. The name is a
+  button: it opens the file-info panel (full path; length, sample rate,
+  channels, file size; Copy path, Show in folder).
+- **Recordings list:** "RECORDINGS", the count and a folder button (opens
+  the recordings folder; its path is the tooltip), the search box, then the
+  list. The open recording is the subtle accent fill, nothing more.
+- **Play bar:** Record and Play, the position and length; on the right,
+  zoom.
+- **Recording bar** swaps in while a take records: stop, pause, the take's
+  time, the compact meter and monitoring, and the time left on the
   disk. The stage shows the take's length large, the device and format, and
   the last minute of waveform drawn as it arrives.
-- **Silence bar** swaps in for `S`: the label, one control naming what
-  counts as silence ("Below −45 dB · over 1 s · keep 0.25 s", a menu of the
-  choices), what it would cut ("−0:07 · 6 cuts"), Cancel and Remove. The
-  waveform shades each stretch to be cut in the accent wash with an accent
-  line under it, and updates as the choices change.
-- **The waveform** is drawn in the muted text color, a column per pixel. The
-  selection is the subtle accent fill; fades draw their curve as a dotted
-  line; a cut leaves a small tick at the join; markers are accent lines with
-  their names along the top; the playhead is a 1 px accent line with a cap.
+- **The waveform** is drawn in the muted text color, a column per pixel.
+  Zoomed in past 256 frames a pixel, the columns come from the samples
+  themselves, joined by straight lines, so the wave reads as a curve rather
+  than in steps. The playhead is a 1 px accent line with a cap. A click
+  or drag on the waveform moves the playhead.
 - **The Input panel** slides in from the right: the device menu, a status
   line (the device's level, or "software gain"), the level slider, the wide
-  meter with its dB scale and clip light, Auto-set, monitoring, and the
-  format chips (rate, channels, bit depth, stop after).
+  meter with its dB scale and clip light, monitoring, and the
+  format chips (rate, channels, bit depth). A change of rate, channels or
+  device restarts the input (the thin loading line shows it, and monitoring
+  stays as it was); a change of bit depth only changes how the next take is
+  written.
 - **The level meter** reads −60 to 0 dBFS: the average as a solid accent
   bar, the peak lighter over it, the held peak as a tick (red near 0 dB),
   the loud zone above −12 dB faintly marked on the track, and the clip
   light, which stays on until clicked.
 - **Empty state:** "READY TO RECORD" in the accent, the headline "Press R
   to record", one sentence naming the input, the primary Record button (`R`),
-  Test input (`Ctrl I`) and Open (`Ctrl O`), and the Hush mark, large and
-  faint, to the right.
+  and Test input (`Ctrl I`), and the Hush mark, large and
+  faint, to the right: both in one column centered in the window.
 - **Panels** (input, shortcuts, settings) slide over the stage from the
-  right, with a scrim behind. **Dialogs** (unsaved edits, export) are Hush's
-  own, never the system's, centered over a scrim.
-- In full screen the bars float over the stage and hide after a moment of
-  no mouse movement; they stay while a panel, menu or dialog is open or
-  silences are being chosen.
+  right, with a scrim behind. Hush has no dialogs: nothing it does needs a
+  question answered.
+- Menus close on a press anywhere else (a transparent layer under the menu
+  catches it).
+- Should the system put the window in full screen, the bars float over the
+  stage and hide after a moment of no mouse movement; they stay while a
+  panel or menu is open.
 
 ## Motion
 
@@ -188,11 +193,10 @@ theme in use.
 - The meter and the live waveform move at 30 frames a second, only while
   the input is open; the playhead only while playing. Nothing animates when
   nothing is happening.
-- One indeterminate loading line along the top edge while a file opens; a
-  progress line while exporting or transcribing.
+- One indeterminate loading line along the top edge while a file opens or
+  the input starts.
 
 ## States
 
-Empty (ready to record), loading, error, recording and the main editing
-state. Each of the first three uses the same pattern: accent label in
+Empty (ready to record), loading, error, recording and playing back. Each of the first three uses the same pattern: accent label in
 capitals, a headline, one line of explanation and one action.

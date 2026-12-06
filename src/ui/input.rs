@@ -1,5 +1,4 @@
-//! A single-line text input: the recordings search, renaming, and the
-//! transcript search.
+//! A single-line text input: the recordings search and renaming.
 //!
 //! Ported from GPUI's own text-input example (`examples/input.rs` in gpui
 //! 0.2.2), with what Leaf added on top (Hush took it from Leaf): house styling, a
@@ -39,7 +38,6 @@ actions!(
         Cut,
         Copy,
         Submit,
-        SubmitBack,
     ]
 );
 
@@ -62,7 +60,6 @@ pub fn bind_input_keys(cx: &mut App) {
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
         KeyBinding::new("enter", Submit, ctx),
-        KeyBinding::new("shift-enter", SubmitBack, ctx),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, ctx),
     ]);
 }
@@ -71,8 +68,8 @@ pub fn bind_input_keys(cx: &mut App) {
 pub enum InputEvent {
     /// The text changed.
     Changed,
-    /// Enter (`back: false`) or Shift Enter (`back: true`).
-    Submit { back: bool },
+    /// Enter.
+    Submit,
     Focus,
     Blur,
 }
@@ -205,11 +202,7 @@ impl TextInput {
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(InputEvent::Submit { back: false });
-    }
-
-    fn submit_back(&mut self, _: &SubmitBack, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(InputEvent::Submit { back: true });
+        cx.emit(InputEvent::Submit);
     }
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -618,7 +611,10 @@ impl Element for TextElement {
             if let Some(selection) = prepaint.selection.take() {
                 window.paint_quad(selection)
             }
-            line.paint(point(bounds.left() - scroll_x, bounds.top()), window.line_height(), window, cx).unwrap();
+            // Barlow's capitals sit 0.05 em below the line's middle (see DESIGN.md,
+            // "Small mono beside text sits high"); lift them onto the box's optical center.
+            let lift = window.text_style().font_size.to_pixels(window.rem_size()) * 0.05;
+            line.paint(point(bounds.left() - scroll_x, bounds.top() - lift), window.line_height(), window, cx).unwrap();
 
             if focus_handle.is_focused(window)
                 && let Some(cursor) = prepaint.cursor.take()
@@ -658,7 +654,6 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
-            .on_action(cx.listener(Self::submit_back))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))

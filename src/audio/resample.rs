@@ -1,7 +1,7 @@
 //! Sample-rate conversion: a windowed-sinc filter read from a table of
 //! phases, streaming, with the output lined up with the input (no delay to
-//! compensate for). Used where rates differ: playback on a device at another
-//! rate, noise reduction (48 kHz only), transcription (16 kHz) and export.
+//! compensate for). Used for playback on a device at another rate than the
+//! recording.
 
 use std::f64::consts::PI;
 

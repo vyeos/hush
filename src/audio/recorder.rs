@@ -25,7 +25,7 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
 
 use super::devices;
-use super::wav::{Marker, SampleKind, WavWriter};
+use super::wav::{SampleKind, WavWriter};
 
 /// How the next take is recorded.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,14 +103,13 @@ impl Shared {
 #[derive(Clone, Debug)]
 pub struct Take {
     pub path: PathBuf,
-    pub frames: u64,
-    pub markers: Vec<Marker>,
 }
 
 pub enum Command {
-    Start(PathBuf, flume::Sender<Result<()>>),
+    /// A new take at this path, in this sample format (chosen per take, so a
+    /// change of bit depth doesn't restart the input).
+    Start(PathBuf, SampleKind, flume::Sender<Result<()>>),
     Pause(bool),
-    Marker,
     Stop(flume::Sender<Result<Take>>),
     Monitor(bool),
     Close,
@@ -123,6 +122,7 @@ pub struct Input {
     pub rate: u32,
     /// Channels recorded (1 or 2), whatever the device has.
     pub channels: u16,
+    /// The bit depth takes are written in (kept in step with the settings).
     pub kind: SampleKind,
     pub shared: Arc<Shared>,
     tx: flume::Sender<Command>,
@@ -289,7 +289,6 @@ fn worker(settings: InputSettings, shared: Arc<Shared>, rx: flume::Receiver<Comm
 
     let mut monitor: Option<cpal::Stream> = None;
     let mut writer: Option<WavWriter> = None;
-    let mut markers: Vec<Marker> = Vec::new();
     let mut raw: Vec<f32> = Vec::new();
     let mut folded: Vec<f32> = Vec::new();
     let live_frames = (rate * LIVE_MS / 1000).max(1) as usize;
@@ -299,12 +298,11 @@ fn worker(settings: InputSettings, shared: Arc<Shared>, rx: flume::Receiver<Comm
     loop {
         match rx.recv_timeout(Duration::from_millis(10)) {
             Ok(Command::Close) | Err(flume::RecvTimeoutError::Disconnected) => break,
-            Ok(Command::Start(path, reply)) => {
-                let result = WavWriter::create(&path, rate, rec_ch as u16, settings.kind, true);
+            Ok(Command::Start(path, kind, reply)) => {
+                let result = WavWriter::create(&path, rate, rec_ch as u16, kind, true);
                 match result {
                     Ok(w) => {
                         writer = Some(w);
-                        markers.clear();
                         shared.recorded.store(0, Ordering::Relaxed);
                         shared.paused.store(false, Ordering::Relaxed);
                         shared.recording.store(true, Ordering::Relaxed);
@@ -317,21 +315,7 @@ fn worker(settings: InputSettings, shared: Arc<Shared>, rx: flume::Receiver<Comm
                 }
             }
             Ok(Command::Pause(pause)) => {
-                let was = shared.paused.swap(pause, Ordering::Relaxed);
-                // Mark where a pause joined the take, so it can be found later.
-                if was && !pause {
-                    if let Some(w) = &writer {
-                        if w.frames() > 0 {
-                            markers.push(Marker { frame: w.frames(), label: "Resumed".into() });
-                        }
-                    }
-                }
-            }
-            Ok(Command::Marker) => {
-                if let Some(w) = &writer {
-                    let n = markers.iter().filter(|m| m.label.starts_with("Marker")).count() + 1;
-                    markers.push(Marker { frame: w.frames(), label: format!("Marker {n}") });
-                }
+                shared.paused.store(pause, Ordering::Relaxed);
             }
             Ok(Command::Stop(reply)) => {
                 // Write what is still in the ring first.
@@ -341,8 +325,7 @@ fn worker(settings: InputSettings, shared: Arc<Shared>, rx: flume::Receiver<Comm
                     if !shared.paused.load(Ordering::Relaxed) && !folded.is_empty() {
                         let _ = w.write(&folded);
                     }
-                    let frames = w.frames();
-                    let result = w.finish(&markers).map(|path| Take { path, frames, markers: markers.clone() });
+                    let result = w.finish().map(|path| Take { path });
                     let _ = reply.send(result);
                 }
                 shared.recording.store(false, Ordering::Relaxed);
@@ -425,7 +408,7 @@ fn worker(settings: InputSettings, shared: Arc<Shared>, rx: flume::Receiver<Comm
 
     // Closing mid-take (the window closed): keep what was recorded.
     if let Some(w) = writer.take() {
-        let _ = w.finish(&markers);
+        let _ = w.finish();
     }
     drop(monitor);
     drop(stream);

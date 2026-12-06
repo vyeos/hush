@@ -57,20 +57,3 @@ pub fn get(device_id: &str) -> Option<Level> {
 pub fn set(device_id: &str, scalar: f32) -> anyhow::Result<()> {
     imp::set(device_id, scalar.clamp(0.0, 1.0))
 }
-
-/// Moves the level by `change_db`, as closely as the device allows: through
-/// its dB range where the system gives one, otherwise by scaling the slider
-/// (a guess, since slider curves differ; auto-level measures again after).
-pub fn adjust_db(device_id: &str, change_db: f32) -> anyhow::Result<Level> {
-    let level = get(device_id).ok_or_else(|| anyhow::anyhow!("This input has no level control"))?;
-    let scalar = match (level.db, level.range_db) {
-        (Some(db), Some((lo, hi))) if hi > lo => {
-            // Endpoint sliders are close to linear in dB over their range.
-            let target = (db + change_db).clamp(lo, hi);
-            (target - lo) / (hi - lo)
-        }
-        _ => level.scalar * super::amplitude(change_db),
-    };
-    set(device_id, scalar)?;
-    get(device_id).ok_or_else(|| anyhow::anyhow!("The input went away"))
-}

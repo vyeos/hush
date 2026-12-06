@@ -1,14 +1,11 @@
-//! WAV: reading the header (format, where the samples are, markers) and
-//! writing recordings in a way that survives a crash.
+//! WAV: reading the header (format, where the samples are) and writing
+//! recordings in a way that survives a crash.
 //!
 //! A recording is written as it comes in. Its header is brought up to date
 //! once a second and the file synced to disk every few seconds, and a small
 //! `.<name>.recording` file sits beside it until it is finished. If Hush
-//! stops before that, the next start finds the marker and repairs the header
+//! stops before that, the next start finds that file and repairs the header
 //! from the file's length ([`repair`]), losing at most the last moments.
-//!
-//! Markers are stored as standard cue points (`cue ` plus `LIST`/`adtl`
-//! labels), so other audio apps see them too.
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -44,13 +41,6 @@ impl SampleKind {
     }
 }
 
-/// A marker: a point in the recording, in frames from its start.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Marker {
-    pub frame: u64,
-    pub label: String,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct WavInfo {
     pub rate: u32,
@@ -59,7 +49,6 @@ pub struct WavInfo {
     /// Where the samples start in the file, and how many bytes of them there are.
     pub data_offset: u64,
     pub data_len: u64,
-    pub markers: Vec<Marker>,
 }
 
 impl WavInfo {
@@ -89,8 +78,6 @@ pub fn parse(bytes: &[u8]) -> Result<WavInfo> {
     }
     let mut format = None;
     let mut data = None;
-    let mut cues: Vec<(u32, u64)> = Vec::new();
-    let mut labels: Vec<(u32, String)> = Vec::new();
 
     let mut at = 12usize;
     while at + 8 <= bytes.len() {
@@ -126,31 +113,6 @@ pub fn parse(bytes: &[u8]) -> Result<WavInfo> {
                     break;
                 }
             }
-            b"cue " if end - body >= 4 => {
-                let count = u32_at(bytes, body) as usize;
-                for i in 0..count {
-                    let p = body + 4 + i * 24;
-                    if p + 24 > end {
-                        break;
-                    }
-                    cues.push((u32_at(bytes, p), u32_at(bytes, p + 20) as u64));
-                }
-            }
-            b"LIST" if end - body >= 4 && &bytes[body..body + 4] == b"adtl" => {
-                let mut p = body + 4;
-                while p + 8 <= end {
-                    let sub = &bytes[p..p + 4];
-                    let sub_size = u32_at(bytes, p + 4) as usize;
-                    let sub_end = (p + 8 + sub_size).min(end);
-                    if sub == b"labl" && sub_end >= p + 12 {
-                        let id = u32_at(bytes, p + 8);
-                        let text = &bytes[p + 12..sub_end];
-                        let text = text.split(|&b| b == 0).next().unwrap_or_default();
-                        labels.push((id, String::from_utf8_lossy(text).into_owned()));
-                    }
-                    p = p + 8 + sub_size + (sub_size & 1);
-                }
-            }
             _ => {}
         }
         at = body.saturating_add(size).saturating_add(size & 1);
@@ -160,26 +122,11 @@ pub fn parse(bytes: &[u8]) -> Result<WavInfo> {
     let (data_offset, data_len) = data.context("The WAV file has no audio")?;
     let frame = kind.bytes() as u64 * channels as u64;
     let data_len = data_len - data_len % frame;
-    let frames = data_len / frame;
-    let mut markers: Vec<Marker> = cues
-        .into_iter()
-        .filter(|&(_, frame)| frame <= frames)
-        .enumerate()
-        .map(|(n, (id, frame))| {
-            let label = labels
-                .iter()
-                .find(|(l, _)| *l == id)
-                .map(|(_, t)| t.clone())
-                .unwrap_or_else(|| format!("Marker {}", n + 1));
-            Marker { frame, label }
-        })
-        .collect();
-    markers.sort_by_key(|m| m.frame);
-    Ok(WavInfo { rate, channels, kind, data_offset, data_len, markers })
+    Ok(WavInfo { rate, channels, kind, data_offset, data_len })
 }
 
 /// Reads just enough of a file to know its length in frames and its format:
-/// the header, without the markers at the end. For the recordings list.
+/// the header. For the recordings list.
 pub fn peek(path: &Path) -> Result<WavInfo> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
@@ -195,7 +142,6 @@ pub fn peek(path: &Path) -> Result<WavInfo> {
     let rest = len - info.data_offset;
     info.data_len = if declared == 0 || declared > rest { rest } else { declared };
     info.data_len -= info.data_len % info.frame_bytes() as u64;
-    info.markers.clear();
     Ok(info)
 }
 
@@ -208,13 +154,13 @@ const HEADER_LEN: u64 = 44;
 const HEADER_EVERY: Duration = Duration::from_secs(1);
 const SYNC_EVERY: Duration = Duration::from_secs(5);
 
-fn header(rate: u32, channels: u16, kind: SampleKind, data_len: u64, riff_extra: u64) -> [u8; 44] {
+fn header(rate: u32, channels: u16, kind: SampleKind, data_len: u64) -> [u8; 44] {
     let bytes = kind.bytes() as u16;
     let block = bytes * channels;
     let tag: u16 = if kind == SampleKind::F32 { 3 } else { 1 };
     let mut h = [0u8; 44];
     h[0..4].copy_from_slice(b"RIFF");
-    let riff = (36 + data_len + (data_len & 1) + riff_extra).min(u32::MAX as u64) as u32;
+    let riff = (36 + data_len + (data_len & 1)).min(u32::MAX as u64) as u32;
     h[4..8].copy_from_slice(&riff.to_le_bytes());
     h[8..12].copy_from_slice(b"WAVE");
     h[12..16].copy_from_slice(b"fmt ");
@@ -273,7 +219,7 @@ impl WavWriter {
             std::fs::write(recording_marker(path), b"")?;
         }
         let mut file = BufWriter::with_capacity(256 * 1024, File::create(path)?);
-        file.write_all(&header(rate, channels, kind, 0, 0))?;
+        file.write_all(&header(rate, channels, kind, 0))?;
         let now = Instant::now();
         Ok(Self {
             file,
@@ -301,7 +247,7 @@ impl WavWriter {
         let now = Instant::now();
         if now >= self.header_at + HEADER_EVERY {
             self.header_at = now;
-            self.update_header(0)?;
+            self.update_header()?;
             if now >= self.sync_at + SYNC_EVERY {
                 self.sync_at = now;
                 self.file.get_ref().sync_data()?;
@@ -310,71 +256,28 @@ impl WavWriter {
         Ok(())
     }
 
-    fn update_header(&mut self, riff_extra: u64) -> Result<()> {
+    fn update_header(&mut self) -> Result<()> {
         self.file.flush()?;
         let file = self.file.get_mut();
         let end = file.stream_position()?;
         file.seek(SeekFrom::Start(0))?;
-        file.write_all(&header(self.rate, self.channels, self.kind, self.data_len, riff_extra))?;
+        file.write_all(&header(self.rate, self.channels, self.kind, self.data_len))?;
         file.seek(SeekFrom::Start(end))?;
         Ok(())
     }
 
     /// Ends the file: the pad byte if the samples are an odd length, the
-    /// markers as cue points, the final header, a sync, and the `.recording`
-    /// marker gone.
-    pub fn finish(mut self, markers: &[Marker]) -> Result<PathBuf> {
-        let mut tail = Vec::new();
+    /// final header, a sync, and the `.recording` file gone.
+    pub fn finish(mut self) -> Result<PathBuf> {
         if self.data_len & 1 == 1 {
-            tail.push(0);
+            self.file.write_all(&[0])?;
         }
-        let chunks = cue_chunks(markers);
-        tail.extend_from_slice(&chunks);
-        self.file.write_all(&tail)?;
-        self.update_header(chunks.len() as u64)?;
+        self.update_header()?;
         self.file.flush()?;
         self.file.get_ref().sync_all()?;
         let _ = std::fs::remove_file(recording_marker(&self.path));
         Ok(self.path)
     }
-}
-
-/// `cue ` and `LIST`/`adtl` chunks for the markers (nothing when there are none).
-fn cue_chunks(markers: &[Marker]) -> Vec<u8> {
-    if markers.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    out.extend_from_slice(b"cue ");
-    out.extend_from_slice(&((4 + 24 * markers.len()) as u32).to_le_bytes());
-    out.extend_from_slice(&(markers.len() as u32).to_le_bytes());
-    for (i, m) in markers.iter().enumerate() {
-        let frame = m.frame.min(u32::MAX as u64) as u32;
-        out.extend_from_slice(&(i as u32 + 1).to_le_bytes());
-        out.extend_from_slice(&frame.to_le_bytes());
-        out.extend_from_slice(b"data");
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&frame.to_le_bytes());
-    }
-    let mut list = Vec::new();
-    list.extend_from_slice(b"adtl");
-    for (i, m) in markers.iter().enumerate() {
-        let text = m.label.as_bytes();
-        let size = 4 + text.len() + 1;
-        list.extend_from_slice(b"labl");
-        list.extend_from_slice(&(size as u32).to_le_bytes());
-        list.extend_from_slice(&(i as u32 + 1).to_le_bytes());
-        list.extend_from_slice(text);
-        list.push(0);
-        if size & 1 == 1 {
-            list.push(0);
-        }
-    }
-    out.extend_from_slice(b"LIST");
-    out.extend_from_slice(&(list.len() as u32).to_le_bytes());
-    out.extend_from_slice(&list);
-    out
 }
 
 /// Fixes the header of a recording that was cut short (Hush or the machine
@@ -403,7 +306,7 @@ pub fn repair(path: &Path) -> Result<u64> {
     let data_len = (len - HEADER_LEN) / block.max(1) * block.max(1);
     file.set_len(HEADER_LEN + data_len)?;
     file.seek(SeekFrom::Start(0))?;
-    file.write_all(&header(rate, channels, kind, data_len, 0))?;
+    file.write_all(&header(rate, channels, kind, data_len))?;
     if data_len & 1 == 1 {
         file.seek(SeekFrom::End(0))?;
         file.write_all(&[0])?;
@@ -424,23 +327,18 @@ mod tests {
     }
 
     #[test]
-    fn writes_and_reads_back_with_markers() {
+    fn writes_and_reads_back() {
         for kind in [SampleKind::I16, SampleKind::I24, SampleKind::I32, SampleKind::F32] {
             let path = temp(&format!("rt-{}.wav", kind.bytes()));
             let mut w = WavWriter::create(&path, 48_000, 1, kind, true).unwrap();
             let samples: Vec<f32> = (0..1001).map(|i| (i as f32 / 1001.0) * 2.0 - 1.0).collect();
             w.write(&samples).unwrap();
-            let markers = vec![
-                Marker { frame: 10, label: "Intro".into() },
-                Marker { frame: 500, label: "Odd".into() },
-            ];
-            w.finish(&markers).unwrap();
+            w.finish().unwrap();
             assert!(!recording_marker(&path).exists());
             let bytes = std::fs::read(&path).unwrap();
             let info = parse(&bytes).unwrap();
             assert_eq!((info.rate, info.channels, info.kind), (48_000, 1, kind));
             assert_eq!(info.frames(), 1001);
-            assert_eq!(info.markers, markers);
             assert_eq!(peek(&path).unwrap().frames(), 1001);
         }
     }

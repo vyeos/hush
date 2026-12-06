@@ -6,48 +6,36 @@
 //! - [`keys`]: actions, key bindings and the shortcut list
 //! - [`record`]: the input, its meter and level, and recording takes
 //! - [`files`]: opening recordings, the recordings list, rename and delete
-//! - [`edits`]: selection, cuts, fades, silence removal, effects, undo,
-//!   saving and exporting, and asking before unsaved edits are left
 //! - [`playback`]: playing, seeking, and where the waveform is scrolled to
-//! - [`transcript`]: the speech model, transcribing, and jumping to a word
 //! - [`chrome`]: the on-screen message, panels, menus, full screen and Escape
 
 mod chrome;
-pub mod edits;
 mod files;
 pub mod keys;
 pub mod playback;
 pub mod record;
-mod transcript;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use gpui::*;
 
 use crate::audio::analysis::Overview;
 use crate::audio::devices::InputDevice;
-use crate::audio::edit::Edits;
-use crate::audio::export::Format;
 use crate::audio::gain::Level;
 use crate::audio::library::Entry;
 use crate::audio::player::Player;
 use crate::audio::recorder::Input;
-use crate::audio::silence::SilenceParams;
 use crate::audio::source::Source;
-use crate::audio::transcribe::Transcript;
-use crate::audio::wav::Marker;
 use crate::family::panel::{Closed, Settings};
 use crate::prefs::Prefs;
 use crate::ui::input::TextInput;
 
-pub use edits::{LeaveAnswer, Leaving};
 pub use keys::{Quit, bind_keys};
 pub use playback::Drag;
 pub use record::Meter;
@@ -61,75 +49,21 @@ pub enum Status {
 
 /// The recording on screen.
 pub struct Doc {
-    /// The file opened (an MP3 is read from its decode in the cache; this is
-    /// still the MP3).
     pub path: PathBuf,
     pub source: Arc<Source>,
     pub overview: Arc<Overview>,
-    pub edits: Edits,
-    /// Markers, in source frames.
-    pub markers: Vec<Marker>,
-    /// The markers as the file has them, to tell whether they were changed.
-    pub saved_markers: Vec<Marker>,
-    pub undo: Vec<Snapshot>,
-    pub redo: Vec<Snapshot>,
-    pub transcript: Option<Arc<Transcript>>,
     pub bytes: u64,
-    /// Bumped on every change to `edits`, so the drawn waveform knows to
-    /// work out its columns again.
-    pub edit_gen: usize,
-}
-
-/// What undo brings back.
-#[derive(Clone)]
-pub struct Snapshot {
-    pub edits: Edits,
-    pub markers: Vec<Marker>,
-    pub what: &'static str,
 }
 
 impl Doc {
-    pub fn frames(&self) -> u64 {
-        self.source.frames()
-    }
-
     pub fn rate(&self) -> u32 {
         self.source.rate()
     }
 
-    /// The edit's length on the timeline.
+    /// The recording's length in frames.
     pub fn len(&self) -> u64 {
-        self.edits.len()
+        self.source.frames()
     }
-
-    pub fn edited(&self) -> bool {
-        !self.edits.is_identity(self.frames()) || self.markers != self.saved_markers
-    }
-
-    /// Markers on the timeline (those in cut stretches are left out).
-    pub fn timeline_markers(&self) -> Vec<Marker> {
-        self.markers
-            .iter()
-            .filter_map(|m| Some(Marker { frame: self.edits.to_timeline(m.frame)?, label: m.label.clone() }))
-            .collect()
-    }
-}
-
-/// The silence-removal preview: what the current settings would cut.
-pub struct SilencePreview {
-    pub params: SilenceParams,
-    /// Source stretches that would go.
-    pub ranges: Vec<Range<u64>>,
-    pub removed: u64,
-}
-
-/// Work that runs in the background with a progress bar: exporting,
-/// downloading the speech model, transcribing.
-pub struct Job {
-    pub what: SharedString,
-    pub progress: Arc<AtomicU32>,
-    pub cancel: Arc<AtomicBool>,
-    pub _task: Task<()>,
 }
 
 /// A recording being renamed in the list.
@@ -139,19 +73,11 @@ pub struct Renaming {
     pub _subscription: Subscription,
 }
 
-/// The export dialog's choices.
-#[derive(Clone, Copy, PartialEq)]
-pub struct ExportChoice {
-    pub format: Format,
-    pub rate: Option<u32>,
-    pub channels: Option<u16>,
-}
-
 /// A drop-down menu that is open.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
-    Effects,
-    Silence,
+    /// The open file's path and details, from its name in the title bar.
+    Info,
     Device,
     Entry(usize),
 }
@@ -201,49 +127,30 @@ pub struct Studio {
     pub(crate) live: VecDeque<f32>,
     pub(crate) free_bytes: Option<u64>,
     pub(crate) free_checked: Option<Instant>,
-    pub(crate) auto_level: Option<record::AutoLevel>,
     pub(crate) level_drag: bool,
     pub(crate) level_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) _tick: Option<Task<()>>,
 
     // Playback and the waveform.
     pub(crate) player: Player,
-    /// Timeline frame of the playhead when not playing.
+    /// The playhead when not playing, in frames.
     pub(crate) playhead: u64,
-    pub(crate) selection: Option<(u64, u64)>,
-    /// Frames per logical pixel; `None` fits the whole edit to the window.
+    /// Frames per logical pixel; `None` fits the whole recording to the window.
     pub(crate) zoom: Option<f64>,
-    /// The timeline frame at the waveform's left edge when zoomed in.
+    /// The frame at the waveform's left edge when zoomed in.
     pub(crate) scroll: f64,
     pub(crate) wave_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) drag: Option<Drag>,
     pub(crate) wave_cache: Rc<RefCell<playback::WaveCache>>,
-
-    // Editing.
-    pub(crate) silence: Option<SilencePreview>,
-    pub(crate) measure_gen: usize,
-    pub(crate) _measure: Option<Task<()>>,
-    pub(crate) saving: bool,
-    pub(crate) export: Option<Job>,
-    pub(crate) export_dialog: Option<ExportChoice>,
-    pub(crate) leaving: Option<Leaving>,
-
-    // The transcript.
-    pub(crate) transcribing: Option<Job>,
-    pub(crate) transcript_search: Entity<TextInput>,
-    pub(crate) transcript_query: String,
-    /// The transcript, drawn a segment at a time (only those on screen).
-    pub(crate) transcript_list: ListState,
-    /// Which transcript the list was last set up for: (load generation, segments).
-    pub(crate) transcript_shown: Option<(usize, usize)>,
-    /// The segment last scrolled into view while playing.
-    pub(crate) transcript_follow: Option<usize>,
 
     // Panels and chrome.
     pub(crate) help: bool,
     pub(crate) settings: Entity<Settings>,
     pub(crate) settings_open: bool,
     pub(crate) input_open: bool,
+    /// Turn monitoring back on once the input opens (it was on before a
+    /// restart for new settings).
+    pub(crate) monitor_after_open: bool,
     pub(crate) menu: Option<Menu>,
     _subscriptions: Vec<Subscription>,
     pub(crate) osd: Option<SharedString>,
@@ -261,8 +168,7 @@ impl Studio {
         let settings = cx.new(|cx| Settings::new(&crate::APP, cx));
         let prefs = cx.new(|_| Prefs::load());
         settings.update(cx, |s, cx| s.set_app_section(prefs.clone().into(), cx));
-        let search = cx.new(|cx| TextInput::new("Search recordings and words", window, cx));
-        let transcript_search = cx.new(|cx| TextInput::new("Search the transcript", window, cx));
+        let search = cx.new(|cx| TextInput::new("Search recordings", window, cx));
 
         let subscriptions = vec![
             cx.subscribe(&settings, |this, _, _: &Closed, cx| this.close_settings(cx)),
@@ -270,7 +176,6 @@ impl Studio {
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.observe(&prefs, |this, _, cx| this.prefs_changed(cx)),
             cx.subscribe_in(&search, window, Self::on_search_event),
-            cx.subscribe_in(&transcript_search, window, Self::on_transcript_search_event),
         ];
         let folder = prefs.read(cx).folder.clone();
 
@@ -303,35 +208,21 @@ impl Studio {
             live: VecDeque::new(),
             free_bytes: None,
             free_checked: None,
-            auto_level: None,
             level_drag: false,
             level_bounds: Rc::default(),
             _tick: None,
             player: Player::new(),
             playhead: 0,
-            selection: None,
             zoom: None,
             scroll: 0.,
             wave_bounds: Rc::default(),
             drag: None,
             wave_cache: Rc::default(),
-            silence: None,
-            measure_gen: 0,
-            _measure: None,
-            saving: false,
-            export: None,
-            export_dialog: None,
-            leaving: None,
-            transcribing: None,
-            transcript_search,
-            transcript_query: String::new(),
-            transcript_list: ListState::new(0, ListAlignment::Top, px(400.)),
-            transcript_shown: None,
-            transcript_follow: None,
             help: false,
             settings,
             settings_open: false,
             input_open: false,
+            monitor_after_open: false,
             menu: None,
             _subscriptions: subscriptions,
             osd: None,

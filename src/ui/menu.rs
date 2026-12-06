@@ -1,4 +1,4 @@
-//! Drop-down menus (clean-up, what counts as silence, the input device, a
+//! Drop-down menus (file info, the input device, a
 //! recording's actions): an elevated panel of rows that opens beside the
 //! control that opened it. Only one is open at a time; it closes
 //! on a choice, Escape, or a click anywhere else (the viewer draws a

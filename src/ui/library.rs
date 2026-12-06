@@ -1,6 +1,6 @@
-//! The recordings list, docked at the left: search (names and what was said,
-//! once transcribed), each recording's name, when and how long, and per
-//! recording: rename, show in folder, move to the trash.
+//! The recordings list, docked at the left: search by name, each recording's
+//! name, when and how long, and per recording: rename, show in folder, move
+//! to the trash.
 
 use std::time::SystemTime;
 
@@ -47,8 +47,6 @@ impl Studio {
                 .flex_col()
                 .gap(px(2.))
                 .rounded(px(3.))
-                .border_l_2()
-                .border_color(if current { theme::accent() } else { gpui::transparent_black() })
                 .when(current, |d| d.bg(theme::accent_subtle()))
                 .when(!current, |d| d.hover(|s| s.bg(theme::hover())))
                 .cursor_pointer()
@@ -59,7 +57,7 @@ impl Studio {
                         if event.click_count() == 2 {
                             this.start_rename(path.clone(), window, cx);
                         } else {
-                            this.open_checked(path.clone(), window, cx);
+                            this.open_checked(path.clone(), cx);
                         }
                     }
                 }))
@@ -111,7 +109,8 @@ impl Studio {
                 .when(menu_open == Some(Menu::Entry(i)), |d| {
                     d.child(menu::popover(Corner::BottomRight, Corner::TopRight, self.render_entry_menu(path, cx)))
                 })
-        });
+        })
+        .collect::<Vec<_>>();
 
         div()
             .w(px(WIDTH))
@@ -133,9 +132,10 @@ impl Studio {
                     .gap(px(10.))
                     .child(
                         div()
+                            .h(px(24.))
                             .flex()
                             .items_center()
-                            .justify_between()
+                            .gap(px(8.))
                             .child(label("Recordings").text_color(theme::text_faint()))
                             .child(
                                 mono_beside_text(11.).text_color(theme::text_faint()).child(if searching {
@@ -143,6 +143,19 @@ impl Studio {
                                 } else {
                                     self.entries.len().to_string()
                                 }),
+                            )
+                            .child(div().flex_1())
+                            // The recordings folder: a click opens it, the tooltip names it.
+                            .child(
+                                icon_button("library-folder", "folder", false, folder.is_some())
+                                    .size(px(24.))
+                                    .when_some(folder.clone(), |d, f| d.tooltip(path_tip(f.to_string_lossy().into_owned())))
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        if let Some(f) = folder.clone() {
+                                            let _ = std::fs::create_dir_all(&f);
+                                            cx.open_with_system(&f);
+                                        }
+                                    })),
                             ),
                     )
                     .child(
@@ -176,50 +189,12 @@ impl Studio {
                                 .line_height(px(18.))
                                 .text_color(theme::text_faint())
                                 .child(if searching {
-                                    "Nothing matches. Transcribed recordings match what was said, too."
+                                    "No recording has that name."
                                 } else {
                                     "No recordings yet. Press R to record one."
                                 }),
                         )
                     }),
-            )
-            .child(
-                div()
-                    .id("library-folder")
-                    .flex_none()
-                    .h(px(32.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .border_t_1()
-                    .border_color(theme::border())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::hover()))
-                    .when_some(folder.clone(), |d, f| d.tooltip(path_tip(f.to_string_lossy().into_owned())))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(f) = folder.clone() {
-                            let _ = std::fs::create_dir_all(&f);
-                            cx.open_with_system(&f);
-                        }
-                        let _ = this;
-                    }))
-                    .child(svg().flex_none().path("icons/folder.svg").size(px(14.)).text_color(theme::text_faint()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(MONO_FONT)
-                            .text_size(px(11.))
-                            .text_color(theme::text_faint())
-                            .child(
-                                self.library_folder
-                                    .as_ref()
-                                    .map(|f| f.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| "No folder".into()),
-                            ),
-                    ),
             )
     }
 

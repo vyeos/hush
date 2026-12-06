@@ -90,3 +90,29 @@ mod tests {
         assert!(file_url_to_path("https://example.com/a.png").is_none());
     }
 }
+
+/// F: maximizes the window, or puts a maximized window back to the size it
+/// had. (Hush has no full screen of its own; the waveform wants the bars.)
+pub fn toggle_maximize(window: &mut gpui::Window) {
+    if window.is_fullscreen() {
+        window.toggle_fullscreen();
+        return;
+    }
+    #[cfg(windows)]
+    if window.is_maximized() {
+        // GPUI's zoom only maximizes on Windows; restoring is the system's own call.
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
+        if let Ok(handle) = HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::Win32(h) = handle.as_raw()
+        {
+            unsafe {
+                let _ = ShowWindowAsync(HWND(h.hwnd.get() as *mut _), SW_RESTORE);
+            }
+            return;
+        }
+    }
+    // macOS and Wayland toggle; elsewhere this maximizes.
+    window.zoom_window();
+}

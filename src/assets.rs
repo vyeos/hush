@@ -14,10 +14,8 @@ macro_rules! icons {
 }
 
 icons!(
-    "alert", "check", "clean", "close", "down", "download", "fade-in", "fade-out", "folder", "fullscreen",
-    "fullscreen-exit", "headphones", "hush", "keyboard", "marker", "mic", "more", "pause", "play", "save", "scissors",
-    "search", "settings", "sidebar", "silence", "stop", "transcript", "trim", "undo", "win-close", "win-max",
-    "win-min", "win-restore", "zoom-in", "zoom-out",
+    "alert", "check", "close", "down", "folder", "headphones", "hush", "keyboard", "mic", "more", "pause", "play",
+    "search", "settings", "sidebar", "stop", "win-close", "win-max", "win-min", "win-restore", "zoom-in", "zoom-out",
 );
 
 pub struct Assets;

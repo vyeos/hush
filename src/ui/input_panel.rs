@@ -1,15 +1,14 @@
 //! The Input panel (Ctrl I), docked at the right of the stage: which input,
-//! its level and meter (the input test), auto-level, monitoring, the format
-//! takes are recorded in, and a stop timer.
+//! its level and meter (the input test), monitoring, and the format
+//! takes are recorded in.
 
 use gpui::{prelude::*, *};
 
 use super::menu;
-use super::widgets::{chip, chips, field, ghost_button, icon_button};
+use super::widgets::{chip, chips, field, icon_button};
 use crate::audio::devices::RATES;
 use crate::audio::wav::SampleKind;
 use crate::audio::{self};
-use crate::prefs::STOP_AFTER;
 use crate::theme::{self};
 use crate::viewer::{InputState, Menu, Studio};
 
@@ -18,7 +17,6 @@ impl Studio {
         let prefs = self.prefs(cx);
         let device_name = self.input_name(cx);
         let status: Option<(String, bool)> = match &self.input {
-            InputState::Opening => Some(("Opening the input…".into(), false)),
             InputState::Failed(err) => Some((err.clone(), true)),
             _ => None,
         };
@@ -32,7 +30,6 @@ impl Studio {
             .map(|d| d.rates.clone())
             .filter(|r| !r.is_empty())
             .unwrap_or_else(|| RATES.to_vec());
-        let auto_left = self.auto_level_left();
         let monitoring = self.monitoring();
         let hardware = self.hardware_level();
         let recording = self.recording.is_some();
@@ -135,32 +132,7 @@ impl Studio {
                                     ),
                             )
                             .child(self.render_level_slider(cx))
-                            .child(self.render_meter(true, cx))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.))
-                                    .child(
-                                        ghost_button(
-                                            "auto-level",
-                                            if auto_left.is_some() { "Stop" } else { "Auto-set level" },
-                                            None,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| this.start_auto_level(cx))),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .text_size(px(12.5))
-                                            .line_height(px(17.))
-                                            .text_color(if auto_left.is_some() { theme::accent() } else { theme::text_faint() })
-                                            .child(match auto_left {
-                                                Some(s) => format!("Listening… speak normally ({s} s)"),
-                                                None => "Speak for 5 seconds; peaks land near -12 dBFS.".into(),
-                                            }),
-                                    ),
-                            ),
+                            .child(self.render_meter(true, cx)),
                     )
                     .child(
                         section().child(
@@ -230,19 +202,6 @@ impl Studio {
                                                 .on_click(cx.listener(move |this, _, _, cx| this.pick_format(|p| p.kind = k, cx)))
                                         }),
                                 )),
-                            )
-                            .child(
-                                field("Stop a take after").child(chips().children(STOP_AFTER.iter().map(|&m| {
-                                    let text = match m {
-                                        0 => "Never".to_string(),
-                                        m if m >= 60 => format!("{} h", m / 60),
-                                        m => format!("{m} min"),
-                                    };
-                                    chip(("stop-after", m as usize), text, prefs.stop_after_min == m)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.prefs.update(cx, |p, cx| p.change(|p| p.stop_after_min = m, cx))
-                                        }))
-                                }))),
                             ),
                     ),
             )

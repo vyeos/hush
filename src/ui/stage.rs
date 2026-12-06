@@ -5,33 +5,20 @@
 use gpui::{prelude::*, *};
 
 use super::widgets::{self, ghost_button, label, primary_button};
-use crate::audio::{self, decode};
+use crate::audio;
 use crate::theme::{self, MONO_FONT};
-use crate::viewer::keys::{INPUT_KEYS, OPEN_KEYS};
+use crate::viewer::keys::INPUT_KEYS;
 use crate::viewer::{InputState, Status, Studio};
 
 impl Studio {
     pub(crate) fn render_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let modal = self.leaving.is_some() || self.export_dialog.is_some();
-        let context = if modal {
-            "Modal"
-        } else if self.silence.is_some() {
-            "Stage Silence"
-        } else {
-            "Stage"
-        };
         let has_doc = self.doc.is_some();
         let fullscreen = self.fullscreen;
-        let progress = self
-            .export
-            .as_ref()
-            .or(self.transcribing.as_ref())
-            .map(|job| job.progress.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0);
-        let working = self.saving || self.measuring() || matches!(self.input, InputState::Opening);
+        let working = matches!(self.input, InputState::Opening);
 
         div()
             .id("stage")
-            .key_context(context)
+            .key_context("Stage")
             // Focus lives on the stage, not the window root: GPUI marks mouse-downs inside a
             // focusable element as handled, which on Windows would swallow the title bar's
             // non-client press and stop the OS from dragging the window.
@@ -41,9 +28,6 @@ impl Studio {
             .min_h_0()
             .overflow_hidden()
             .bg(theme::stage())
-            .border_2()
-            .border_color(gpui::transparent_black())
-            .drag_over::<ExternalPaths>(|style, _, _, _| style.border_color(theme::accent()).bg(theme::accent_subtle()))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                 this.menu = None;
                 window.focus(&this.focus_handle);
@@ -58,13 +42,12 @@ impl Studio {
                     match &self.status {
                         Status::Idle | Status::Ready => d.child(self.render_empty(cx)),
                         Status::Loading => d.child(self.render_loading()),
-                        Status::Error(message) => d.child(self.render_error(message.clone(), cx)),
+                        Status::Error(message) => d.child(self.render_error(message.clone())),
                     }
                 }
             })
             .when(has_doc && matches!(self.status, Status::Loading), |d| d.child(widgets::loading_line()))
             .when(working, |d| d.child(widgets::loading_line()))
-            .when_some(progress, |d, p| d.child(widgets::progress_line(p)))
             .when_some(self.osd.clone(), |d, text| d.child(widgets::osd(text, self.osd_gen)))
             .when(fullscreen, |d| d.child(self.render_overlay(cx)))
             .when(self.input_open, |d| d.child(self.render_input_panel(cx)))
@@ -90,26 +73,30 @@ impl Studio {
 
     fn render_empty(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let device = self.input_name(cx);
-        let formats: Vec<String> = decode::EXTENSIONS.iter().filter(|e| **e != "oga").map(|e| e.to_uppercase()).collect();
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
+        // The text and the mark share one centered column, so they sit
+        // together near the middle however wide the window is.
+        div().absolute().inset_0().flex().items_center().justify_center().child(
+            div()
+                .relative()
+                .w_full()
+                .max_w(px(widgets::WELCOME_W))
+                .mx(px(40.))
+                .flex()
+                .items_center()
             .child(
-                // The oversized Hush mark as quiet texture, pushed off to the right.
+                // The oversized Hush mark as quiet texture, at the column's right.
                 div()
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right(relative(0.08))
+                    .right_0()
                     .flex()
                     .items_center()
                     .child(svg().path("icons/hush.svg").size(px(240.)).text_color(theme::hover())),
             )
             .child(
                 div()
-                    .pl(relative(0.09))
+                    .relative()
                     .flex()
                     .flex_col()
                     .gap(px(10.))
@@ -127,8 +114,8 @@ impl Studio {
                             .text_color(theme::text_muted())
                             .line_height(px(20.))
                             .child(format!(
-                                "Hush records from {device}. Test the input and set its level first, or open a \
-                                 recording to edit it. Press ? to see every shortcut."
+                                "Hush records from {device}. Test the input and set its level first. \
+                                 Press ? to see every shortcut."
                             )),
                     )
                     .child(
@@ -138,26 +125,15 @@ impl Studio {
                             .gap(px(8.))
                             .child(
                                 primary_button("record", "mic", "Record", Some("R"))
-                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_record(window, cx))),
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_record(cx))),
                             )
                             .child(
                                 ghost_button("test-input", "Test input", Some(INPUT_KEYS))
                                     .on_click(cx.listener(|this, _, _, cx| this.toggle_input_panel(cx))),
-                            )
-                            .child(
-                                ghost_button("open-file", "Open", Some(OPEN_KEYS))
-                                    .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
                             ),
-                    )
-                    .child(
-                        div()
-                            .mt(px(18.))
-                            .font_family(MONO_FONT)
-                            .text_size(px(11.))
-                            .text_color(theme::text_faint())
-                            .child(formats.join("  ")),
                     ),
-            )
+            ),
+        )
     }
 
     fn render_loading(&self) -> impl IntoElement {
@@ -174,7 +150,7 @@ impl Studio {
         )
     }
 
-    fn render_error(&self, message: String, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_error(&self, message: String) -> impl IntoElement {
         div().absolute().inset_0().flex().items_center().child(
             div()
                 .pl(relative(0.09))
@@ -188,7 +164,7 @@ impl Studio {
                         .items_center()
                         .gap(px(8.))
                         .child(svg().path("icons/alert.svg").size(px(16.)).text_color(theme::accent()))
-                        .child(label("Can't open this file").text_color(theme::accent())),
+                        .child(label("Can't play this recording").text_color(theme::accent())),
                 )
                 .child(
                     div()
@@ -199,13 +175,7 @@ impl Studio {
                         .truncate()
                         .child(if self.title.is_empty() { SharedString::from("Open error") } else { self.title.clone() }),
                 )
-                .child(div().text_color(theme::text_muted()).line_height(px(20.)).child(message))
-                .child(
-                    div().mt(px(8.)).flex().gap(px(8.)).child(
-                        primary_button("open-other", "folder", "Open another", Some(OPEN_KEYS))
-                            .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
-                    ),
-                ),
+                .child(div().text_color(theme::text_muted()).line_height(px(20.)).child(message)),
         )
     }
 
@@ -218,12 +188,6 @@ impl Studio {
         let mut facts = Vec::new();
         if let Some(left) = self.time_left() {
             facts.push(format_left(left));
-        }
-        if let Some(at) = take.stop_at {
-            facts.push(format!("Stops at {}", audio::format_duration(at, take.rate)));
-        }
-        if take.markers > 0 {
-            facts.push(format!("{} marker{}", take.markers, if take.markers == 1 { "" } else { "s" }));
         }
         if self.monitoring() {
             facts.push("Monitoring".into());

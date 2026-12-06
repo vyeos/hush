@@ -13,9 +13,6 @@
 #   hush-macos.dmg              Hush.app, universal (Apple Silicon and Intel)
 #
 # Every job installs what it built on the runner, checks it, and uninstalls it.
-#
-# Hush also builds whisper.cpp (CMake and libclang), LAME and Opus from source;
-# see ci.yml for where each runner gets those.
 
 name: Release
 
@@ -100,7 +97,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev rpm \
-            cmake libclang-dev libasound2-dev libpulse-dev
+            libasound2-dev libpulse-dev
           curl -fsSL -o nfpm.deb "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_amd64.deb"
           sudo dpkg -i nfpm.deb
 

@@ -1,11 +1,8 @@
 # Builds and tests Hush on every system on each push and pull request, so a
 # change that breaks one platform's backend shows up before a release.
 #
-# Beyond GPUI, Hush builds C and C++ from source: whisper.cpp (CMake, with
-# bindings generated through libclang), LAME and Opus. The Windows and macOS
-# runners come with CMake and LLVM (bindgen finds them by itself); Linux
-# installs them below, with the ALSA and PulseAudio headers cpal records
-# through.
+# Linux installs the windowing headers GPUI needs, and the ALSA and PulseAudio
+# headers cpal records through.
 
 name: CI
 
@@ -30,7 +27,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            cmake libclang-dev libasound2-dev libpulse-dev
+            libasound2-dev libpulse-dev
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
